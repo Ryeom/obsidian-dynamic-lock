@@ -12,15 +12,17 @@ export class FolderSuggest extends AbstractInputSuggest<TFolder> {
 	}
 
 	getSuggestions(inputStr: string): TFolder[] {
-		const abstractFiles = this.app.vault.getAllLoadedFiles();
 		const folders: TFolder[] = [];
 		const lowerCaseInputStr = inputStr.toLowerCase();
-
-		abstractFiles.forEach((file) => {
-			if (file instanceof TFolder && file.path.toLowerCase().contains(lowerCaseInputStr)) {
-				folders.push(file);
+		const visit = (folder: TFolder): void => {
+			for (const child of folder.children) {
+				if (!(child instanceof TFolder)) continue;
+				if (child.path.toLowerCase().contains(lowerCaseInputStr)) folders.push(child);
+				visit(child);
 			}
-		});
+		};
+
+		visit(this.app.vault.getRoot());
 
 		return folders;
 	}
