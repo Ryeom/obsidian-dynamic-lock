@@ -29,6 +29,16 @@ function element() {
   };
 }
 
+class TFolder {
+  constructor(path) { this.path = path; }
+}
+
+class Component {
+  load() {}
+  unload() {}
+  registerDomEvent(el, event, handler) { el[event] = handler; }
+}
+
 class MarkdownView {
   constructor(file, workspace) {
     this.file = file;
@@ -41,6 +51,10 @@ class MarkdownView {
   getState() { return { file: this.file.path, mode: this.mode }; }
   async setState(state) {
     this.writes++;
+    if (state.file && state.file !== this.file.path) {
+      this.file = { path: state.file, stat: this.file.stat };
+      this.workspace.trigger('file-open', this.file);
+    }
     this.mode = state.mode;
     this.workspace.trigger('layout-change');
     if (this.delay) await this.delay;
@@ -68,7 +82,7 @@ class Setting {
   addControl(type, callback) {
     const control = {
       type, inputEl: {},
-      setValue(value) { this.value = value; return this; },
+      setValue(value) { this.value = this.inputEl.value = value; return this; },
       setPlaceholder() { return this; }, addOption() { return this; },
       setButtonText() { return this; }, setCta() { return this; },
       setIcon() { return this; }, setTooltip() { return this; },
@@ -96,7 +110,7 @@ const context = {
     Plugin, MarkdownView, Notice: class { constructor(message) { notices.push(message); } }, setIcon() {},
     getLanguage: () => appLanguage,
     PluginSettingTab: class { constructor() { this.containerEl = element(); } },
-    Setting, AbstractInputSuggest: class {}, TFolder: class {},
+    Setting, AbstractInputSuggest: class {}, TFolder, Component,
   }),
 };
 vm.runInNewContext(outputFiles[0].text, context);
@@ -458,3 +472,136 @@ for (const kind of ['rules', 'folderRules']) {
     assert.equal(toggles()[0].value, false);
   });
 }
+
+async function archiveFixture() {
+  const fixtureData = await fixture({
+    defaultMode: 'source',
+    folderRules: [
+      { path: 'Archive/', mode: 'preview', locked: true },
+      { path: 'Archive/Drafts', mode: 'source' },
+      { path: 'Archive2', mode: 'preview' },
+    ],
+  });
+  const view = fixtureData.views[0];
+  await view.setState({ file: 'Archive/a.md', mode: 'source' });
+  await setImmediate();
+  assert.equal(view.mode, 'preview');
+  assert.ok(view.leaf.tabHeaderEl.classes.has('dynamic-lock-locked'));
+  return { ...fixtureData, view };
+}
+
+test('a locked note blocks editing itself but allows same-tab navigation with an explicit editing mode', async () => {
+  const { view } = await archiveFixture();
+  await view.setState({ file: 'Archive/a.md', mode: 'source' });
+  assert.equal(view.mode, 'preview');
+  const count = notices.length;
+  await view.setState({ file: 'Archive/b.md', mode: 'source' });
+  await setImmediate();
+  assert.equal(view.file.path, 'Archive/b.md');
+  assert.equal(view.mode, 'preview');
+  await view.setState({ file: 'Archive/Drafts/c.md', mode: 'source' });
+  await setImmediate();
+  assert.equal(view.file.path, 'Archive/Drafts/c.md');
+  assert.equal(view.mode, 'source');
+  assert.equal(notices.length, count);
+  assert.equal(view.leaf.tabHeaderEl.classes.size, 0);
+});
+
+test('folder moves persist nested rules, preserving exceptions, siblings and unrelated manual choices', async () => {
+  const { plugin, view, views, vault } = await archiveFixture();
+  await views[1].setState({ mode: 'preview' });
+  await setImmediate();
+  view.file.path = 'Notes/Old/a.md';
+  vault.trigger('rename', new TFolder('Notes/Old'), 'Archive');
+  await setImmediate();
+  assert.deepEqual(plugin.saved.folderRules.map(r => r.path), ['Notes/Old/', 'Notes/Old/Drafts', 'Archive2']);
+  assert.equal(views[1].mode, 'preview');
+  await view.setState({ mode: 'source' });
+  assert.equal(view.mode, 'preview');
+  view.file.path = 'Notes/Old/Drafts/a.md';
+  vault.trigger('rename', view.file, 'Notes/Old/a.md');
+  await setImmediate();
+  assert.equal(view.mode, 'source');
+});
+
+test('renaming a note preserves manual editing, moving it to another folder applies that rule', async () => {
+  const { view, vault } = await archiveFixture();
+  await view.setState({ file: 'Archive2/a.md', mode: 'preview' });
+  await setImmediate();
+  await view.setState({ mode: 'source' });
+  await setImmediate();
+  view.file.path = 'Archive2/b.md';
+  vault.trigger('rename', view.file, 'Archive2/a.md');
+  await setImmediate();
+  assert.equal(view.mode, 'source');
+  view.file.path = 'Archive/b.md';
+  vault.trigger('rename', view.file, 'Archive2/b.md');
+  await setImmediate();
+  assert.equal(view.mode, 'preview');
+  assert.ok(view.leaf.tabHeaderEl.classes.has('dynamic-lock-locked'));
+});
+
+test('switching to Canvas clears the tab lock and reusing the view leaves no guard after unload', async () => {
+  const { view, views, plugin, workspace } = await archiveFixture();
+  views.shift();
+  workspace.trigger('layout-change');
+  await setImmediate();
+  assert.equal(view.leaf.tabHeaderEl.classes.size, 0);
+  views.push(view);
+  workspace.trigger('layout-change');
+  await setImmediate();
+  assert.ok(view.leaf.tabHeaderEl.classes.has('dynamic-lock-locked'));
+  plugin.onunload();
+  await view.setState({ mode: 'source' });
+  assert.equal(view.mode, 'source');
+});
+
+test('unloading leaves a later plugin wrapper installed and deactivates our guard', async () => {
+  const { view, plugin } = await archiveFixture();
+  const previous = view.setState.bind(view);
+  let calls = 0;
+  view.setState = (...args) => { calls++; return previous(...args); };
+  plugin.onunload();
+  await view.setState({ mode: 'source' });
+  assert.equal(calls, 1);
+  assert.equal(view.mode, 'source');
+});
+
+for (const globalMode of ['auto', 'force-reading']) {
+  test(`equivalent folder paths use the first rule in ${globalMode}`, async () => {
+    const { view, plugin } = await archiveFixture();
+    plugin.settings.globalMode = globalMode;
+    plugin.settings.folderRules = [
+      { path: 'Archive', mode: 'preview', locked: true },
+      { path: 'Archive/', mode: 'source' },
+    ];
+    await plugin.saveSettings();
+    await view.setState({ mode: 'source' });
+    assert.equal(view.mode, 'preview');
+    assert.ok(view.leaf.tabHeaderEl.classes.has('dynamic-lock-locked'));
+    plugin.settings.folderRules.reverse();
+    await plugin.saveSettings();
+    await view.setState({ mode: 'source' });
+    assert.equal(view.mode, 'source');
+  });
+}
+
+test('days input commits only whole positive days and restores the last saved value on invalid input', async () => {
+  const { plugin } = await fixture({ timeLockEnabled: true });
+  const tab = plugin.settingTab;
+  tab.display();
+  const field = tab.containerEl.children.flatMap(row => row.controls).find(c => c.type === 'text');
+  async function enter(value) {
+    field.inputEl.value = value;
+    await field.change?.(value);
+    await field.inputEl.change?.();
+    await setImmediate();
+  }
+  await enter('12');
+  assert.equal(plugin.saved.timeLockDays, 12);
+  for (const value of ['1.5', '2abc', '1e2', '0', '-3', '', '9007199254740992']) {
+    await enter(value);
+    assert.equal(plugin.saved.timeLockDays, 12);
+    assert.equal(field.inputEl.value, '12');
+  }
+});

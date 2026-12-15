@@ -15,11 +15,11 @@ export class ViewController {
 	private getSettings: () => DynamicLockSettings;
 	private saveSettings: () => Promise<void>;
 	private statusBarItem: HTMLElement;
-	private lastPathPerView = new WeakMap<MarkdownView, string>();
+	private lastLocation = new WeakMap<MarkdownView, { file: TFile; folder: string }>();
 	private lastModePerView = new WeakMap<MarkdownView, string>();
 	private manualModeViews = new WeakSet<MarkdownView>();
 	private lastRequiredMode = new WeakMap<MarkdownView, ViewMode | null>();
-	private originalSetState = new Map<MarkdownView, MarkdownView['setState']>();
+	private removeGuards = new Map<MarkdownView, () => void>();
 	private updates = new Map<MarkdownView, {
 		requested: boolean;
 		applyDefault: boolean;
@@ -40,7 +40,7 @@ export class ViewController {
 			.map(leaf => leaf.view)
 			.filter((view): view is MarkdownView => view instanceof MarkdownView);
 		const views = markdownViews.filter(view => view.file);
-		this.releaseClosedViews(new Set(markdownViews));
+		this.releaseClosedViews(new Set(views));
 		for (const view of views) this.installModeGuard(view);
 		const updates = views
 			.filter(view => !file || view.file?.path === file.path)
@@ -49,22 +49,31 @@ export class ViewController {
 	}
 
 	private releaseClosedViews(openViews: Set<MarkdownView>): void {
-		for (const [view] of this.originalSetState) {
-			if (!openViews.has(view)) this.originalSetState.delete(view);
+		for (const [view, removeGuard] of this.removeGuards) {
+			if (openViews.has(view)) continue;
+			removeGuard();
+			this.removeGuards.delete(view);
+			this.lastLocation.delete(view);
+			this.updateTabLockIcon(view, false);
 		}
 	}
 
 	private installModeGuard(view: MarkdownView): void {
-		if (this.originalSetState.has(view)) return;
-		const originalSetState = view.setState.bind(view);
-		this.originalSetState.set(view, originalSetState);
-		view.setState = (state: unknown, result) => {
+		if (this.removeGuards.has(view)) return;
+		// eslint-disable-next-line @typescript-eslint/unbound-method -- Call with the view and restore the exact original method.
+		const original = view.setState;
+		let active = true;
+		const guard: MarkdownView['setState'] = (state: unknown, result) => {
 			const file = view.file;
-			const rule = file ? resolveViewRule(this.app, file, this.getSettings()) : null;
-			const requestedMode = typeof state === 'object' && state !== null && 'mode' in state
-				? state.mode
-				: undefined;
-			if (requestedMode === 'source' && rule?.locked) {
+			if (!active || !file || !state || typeof state !== 'object' || !('mode' in state) || state.mode !== 'source') {
+				return original.call(view, state, result);
+			}
+			// An open request can include a mode for a different note in the same tab.
+			if ('file' in state && typeof state.file === 'string' && state.file !== file.path) {
+				return original.call(view, state, result);
+			}
+			const rule = resolveViewRule(this.app, file, this.getSettings());
+			if (rule?.locked) {
 				const t = createTranslator();
 				const reason = rule.lockReason;
 				const message = reason?.type === 'property'
@@ -75,8 +84,13 @@ export class ViewController {
 				new Notice(message);
 				return Promise.resolve();
 			}
-			return originalSetState(state, result);
+			return original.call(view, state, result);
 		};
+		view.setState = guard;
+		this.removeGuards.set(view, () => {
+			active = false;
+			if (view.setState === guard) view.setState = original;
+		});
 	}
 
 	private queueUpdate(view: MarkdownView, applyDefault: boolean): Promise<void> {
@@ -92,7 +106,7 @@ export class ViewController {
 		this.updates.set(view, update);
 		update.promise = Promise.resolve().then(async () => {
 			try {
-				while (update.requested && !this.disposed) {
+				while (update.requested && this.removeGuards.has(view)) {
 					const resetDefault = update.applyDefault;
 					update.requested = false;
 					update.applyDefault = false;
@@ -114,14 +128,16 @@ export class ViewController {
 		const rule = resolveViewRule(this.app, file, settings);
 		const requiredMode = rule?.mode ?? null;
 		const locked = rule?.locked === true;
-		const isNavigation = this.lastPathPerView.get(view) !== file.path;
+		const previous = this.lastLocation.get(view);
+		const folder = file.path.slice(0, file.path.lastIndexOf('/') + 1);
+		const isNavigation = previous?.file !== file || previous.folder !== folder;
 		const ruleChanged = this.lastRequiredMode.get(view) !== requiredMode;
 		if (isNavigation || applyDefault || locked) {
 			this.manualModeViews.delete(view);
 		} else if (this.lastModePerView.has(view) && this.lastModePerView.get(view) !== view.getMode()) {
 			this.manualModeViews.add(view);
 		}
-		this.lastPathPerView.set(view, file.path);
+		this.lastLocation.set(view, { file, folder });
 		this.lastRequiredMode.set(view, requiredMode);
 
 		const shouldApply = locked || isNavigation || applyDefault || (ruleChanged && !this.manualModeViews.has(view));
@@ -129,7 +145,7 @@ export class ViewController {
 		if (mode && view.getMode() !== mode) {
 			await view.setState({ ...view.getState(), mode }, { history: false });
 		}
-		if (!this.disposed && view.file === file) {
+		if (this.removeGuards.has(view) && view.file === file) {
 			this.lastModePerView.set(view, view.getMode());
 			this.updateTabLockIcon(view, locked);
 		}
@@ -141,16 +157,7 @@ export class ViewController {
 
 	dispose(): void {
 		this.disposed = true;
-		for (const [view, originalSetState] of this.originalSetState) {
-			view.setState = originalSetState;
-		}
-		this.originalSetState.clear();
-		for (const leaf of this.app.workspace.getLeavesOfType('markdown')) {
-			if (leaf.view instanceof MarkdownView) {
-				const tabHeader = (leaf.view.leaf as unknown as { tabHeaderEl: HTMLElement }).tabHeaderEl;
-				tabHeader?.removeClass('dynamic-lock-locked', 'dynamic-lock-unlocked');
-			}
-		}
+		this.releaseClosedViews(new Set());
 	}
 
 	updateTabLockIcon(view: MarkdownView, locked: boolean): void {
@@ -162,7 +169,7 @@ export class ViewController {
 			if (locked) {
 				tabHeader.addClass('dynamic-lock-locked');
 			} else {
-					tabHeader.removeClass('dynamic-lock-locked');
+				tabHeader.removeClass('dynamic-lock-locked');
 			}
 		}
 	}

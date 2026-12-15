@@ -44,6 +44,8 @@ When several rules apply, the first match in this order decides the mode:
 5. Global **Editing** mode → Editing.
 6. **Default mode** → Keep current, Reading, or Editing.
 
+When you rename or move a folder in Obsidian, its rules and any subfolder rules follow it. If multiple rules point to the same folder (for example, `Archive` and `Archive/`), the first one in the list wins.
+
 ### Keep selected notes read-only
 
 Reading property and folder rules have an optional **Read-only** toggle, off by default for new rules. Only the winning rule above controls whether Editing is blocked; a more specific folder or a property rule can provide an exception. Global **Locked** mode still allows manual switching unless the winning rule has **Read-only** enabled.
@@ -52,7 +54,7 @@ Turn the toggle off to edit normally. Choosing Editing for the rule hides the to
 
 ### What happens after opening a note?
 
-Unless the winning rule has **Read-only** enabled, your manual Reading/Editing choice is preserved when switching tabs or updating note properties. If you haven't switched modes manually, a change to the matching rule can update the view mode.
+Unless the winning rule has **Read-only** enabled, your manual Reading/Editing choice is preserved when switching tabs, renaming a note in the same folder, or updating note properties. If you haven't switched modes manually, a change to the matching rule can update the view mode.
 
 Opening another file in the tab, reopening a note, or reloading the plugin applies the configured modes again. Changing a plugin setting or selecting a global mode also reapplies the configuration to all open Markdown notes.
 

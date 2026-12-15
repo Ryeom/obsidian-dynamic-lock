@@ -1,6 +1,7 @@
-import { Plugin } from 'obsidian';
+import { Plugin, TFolder } from 'obsidian';
 import { DEFAULT_SETTINGS, DynamicLockSettings } from './types';
 import { DynamicLockSettingTab } from './settings';
+import { renameFolderRules } from './folderRules';
 import { ViewController } from './viewController';
 import { createTranslator } from './i18n';
 
@@ -82,7 +83,13 @@ export default class DynamicLockPlugin extends Plugin {
 		this.registerEvent(this.app.metadataCache.on('changed', file => {
 			this.viewController.refreshInBackground(file);
 		}));
-		this.registerEvent(this.app.vault.on('rename', () => {
+		this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
+			if (file instanceof TFolder && renameFolderRules(this.settings.folderRules, oldPath, file.path)) {
+				// A folder move should not reset manual modes in unrelated tabs.
+				void this.saveData(this.settings).catch((error: unknown) => {
+					console.error('[DynamicLock] Failed to save renamed folder rules', error);
+				});
+			}
 			this.viewController.refreshInBackground();
 		}));
 	}

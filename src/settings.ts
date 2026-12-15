@@ -1,4 +1,4 @@
-import { App, PluginSettingTab, Setting, ButtonComponent, AbstractInputSuggest, TFolder } from "obsidian";
+import { App, Component, PluginSettingTab, Setting, ButtonComponent, AbstractInputSuggest, TFolder } from "obsidian";
 import DynamicLockPlugin from "./main";
 import { ViewMode, Rule, FolderRule } from "./types";
 import { createTranslator } from "./i18n";
@@ -40,13 +40,20 @@ export class FolderSuggest extends AbstractInputSuggest<TFolder> {
 
 export class DynamicLockSettingTab extends PluginSettingTab {
 	plugin: DynamicLockPlugin;
+	private controls = new Component();
 
 	constructor(app: App, plugin: DynamicLockPlugin) {
 		super(app, plugin);
 		this.plugin = plugin;
 	}
 
+	hide(): void {
+		this.controls.unload();
+	}
+
 	display(): void {
+		this.controls.unload();
+		this.controls.load();
 		const { containerEl } = this;
 		const scrollTop = containerEl.scrollTop;
 		const t = createTranslator();
@@ -86,15 +93,20 @@ export class DynamicLockSettingTab extends PluginSettingTab {
 			new Setting(containerEl)
 				.setName(t('timeLock.days.name'))
 				.setDesc(t('timeLock.days.description'))
-				.addText(text => text
-					.setValue(String(this.plugin.settings.timeLockDays))
-					.onChange(async (value) => {
-						const num = parseInt(value, 10);
-						if (!isNaN(num) && num > 0) {
-							this.plugin.settings.timeLockDays = num;
+				.addText(text => {
+					const input = text.inputEl;
+					input.inputMode = 'numeric';
+					text.setValue(String(this.plugin.settings.timeLockDays));
+					// Validate the complete entry on commit, not each keystroke.
+					this.controls.registerDomEvent(input, 'change', async () => {
+						const days = Number(input.value);
+						if (/^[0-9]+$/.test(input.value) && Number.isSafeInteger(days) && days > 0) {
+							this.plugin.settings.timeLockDays = days;
 							await this.plugin.saveSettings();
 						}
-					}));
+						text.setValue(String(this.plugin.settings.timeLockDays));
+					});
+				});
 
 			new Setting(containerEl)
 				.setName(t('timeLock.metric.name'))
