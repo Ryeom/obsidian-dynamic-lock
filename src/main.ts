@@ -102,9 +102,9 @@ export default class DynamicLockPlugin extends Plugin {
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData() as Partial<DynamicLockSettings>);
 	}
 
-	async saveSettings() {
+	async saveSettings(reapplyModes = true) {
 		await this.saveData(this.settings);
 		this.viewController?.updateStatusBar();
-		await this.viewController?.refreshViews(undefined, true);
+		await this.viewController?.refreshViews(undefined, reapplyModes);
 	}
 }

@@ -56,9 +56,16 @@ Turn the toggle off to edit normally. Choosing Editing for the rule hides the to
 
 Unless the winning rule has **Read-only** enabled, your manual Reading/Editing choice is preserved when switching tabs, renaming a note in the same folder, or updating note properties. If you haven't switched modes manually, a change to the matching rule can update the view mode.
 
-Opening another file in the tab, reopening a note, or reloading the plugin applies the configured modes again. Changing a plugin setting or selecting a global mode also reapplies the configuration to all open Markdown notes.
+Opening another file in the tab, reopening a note, or reloading the plugin applies the configured modes again. Changing a rule, changing the default mode, or selecting a global mode also reapplies the configuration to all open Markdown notes.
 
-The status bar shows the **global mode**. A closed lock appears on a note tab when a matching rule blocks Editing. Editable notes have no tab icon.
+The status bar shows the **global mode**. A closed lock appears on the tab only when a rule blocks editing.
+
+### See why a rule applies
+
+Both desktop tooltips are on by default. You can turn either one off in **Settings → Dynamic Lock → Rule explanations** without changing the note’s mode.
+
+- **Show rule in the status bar** explains which property, folder, or age rule set the active note’s mode. If you switched manually or no such rule applies, only the click hint appears.
+- **Show lock reason on tabs** explains why editing is blocked when you hover over a tab’s lock. Turning it off keeps the lock icon and the notice when you try to edit.
 
 ## Installation
 

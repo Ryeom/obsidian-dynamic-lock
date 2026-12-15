@@ -1,6 +1,8 @@
-import { App, MarkdownView, Notice, setIcon, TFile } from 'obsidian';
+import { App, MarkdownView, Notice, setIcon, setTooltip, TFile } from 'obsidian';
 import { DynamicLockSettings, ViewMode } from './types';
-import { resolveViewRule } from './lockResolver';
+import { ResolvedRule, resolveViewRule } from './lockResolver';
+import { updateTabLock } from './tabLock';
+import { statusTooltip } from './statusTooltip';
 import { createTranslator } from './i18n';
 
 export interface ViewControllerDeps {
@@ -26,6 +28,7 @@ export class ViewController {
 		promise: Promise<void>;
 	}>();
 	private disposed = false;
+	private lastTooltip = '';
 
 	constructor(deps: ViewControllerDeps) {
 		this.app = deps.app;
@@ -41,6 +44,9 @@ export class ViewController {
 			.filter((view): view is MarkdownView => view instanceof MarkdownView);
 		const views = markdownViews.filter(view => view.file);
 		this.releaseClosedViews(new Set(views));
+		if (!file && !this.app.workspace.getActiveViewOfType(MarkdownView)?.file) {
+			this.updateTooltip();
+		}
 		for (const view of views) this.installModeGuard(view);
 		const updates = views
 			.filter(view => !file || view.file?.path === file.path)
@@ -54,7 +60,7 @@ export class ViewController {
 			removeGuard();
 			this.removeGuards.delete(view);
 			this.lastLocation.delete(view);
-			this.updateTabLockIcon(view, false);
+			updateTabLock(view, null, false);
 		}
 	}
 
@@ -75,7 +81,7 @@ export class ViewController {
 			const rule = resolveViewRule(this.app, file, this.getSettings());
 			if (rule?.locked) {
 				const t = createTranslator();
-				const reason = rule.lockReason;
+				const reason = rule.reason;
 				const message = reason?.type === 'property'
 					? t('notice.readOnly.property', { attribute: reason.attribute, value: reason.value })
 					: reason?.type === 'folder'
@@ -147,7 +153,10 @@ export class ViewController {
 		}
 		if (this.removeGuards.has(view) && view.file === file) {
 			this.lastModePerView.set(view, view.getMode());
-			this.updateTabLockIcon(view, locked);
+			updateTabLock(view, rule, settings.showTabReason);
+			if (this.app.workspace.getActiveViewOfType(MarkdownView) === view) {
+				this.updateTooltip(this.manualModeViews.has(view) ? null : rule);
+			}
 		}
 	}
 
@@ -158,20 +167,6 @@ export class ViewController {
 	dispose(): void {
 		this.disposed = true;
 		this.releaseClosedViews(new Set());
-	}
-
-	updateTabLockIcon(view: MarkdownView, locked: boolean): void {
-		const leaf = view.leaf;
-		const tabHeader = (leaf as unknown as { tabHeaderEl: HTMLElement }).tabHeaderEl;
-
-		if (tabHeader) {
-			tabHeader.removeClass('dynamic-lock-unlocked');
-			if (locked) {
-				tabHeader.addClass('dynamic-lock-locked');
-			} else {
-				tabHeader.removeClass('dynamic-lock-locked');
-			}
-		}
 	}
 
 	async setGlobalMode(mode: DynamicLockSettings['globalMode']): Promise<void> {
@@ -188,6 +183,14 @@ export class ViewController {
 		new Notice(createTranslator()(`notice.${mode}`));
 	}
 
+	private updateTooltip(rule?: ResolvedRule | null): void {
+		if (!this.statusBarItem) return;
+		const tooltip = statusTooltip(this.getSettings(), rule);
+		if (tooltip === this.lastTooltip) return;
+		this.lastTooltip = tooltip;
+		setTooltip(this.statusBarItem, tooltip, { placement: 'top' });
+	}
+
 	updateStatusBar(): void {
 		if (!this.statusBarItem) return;
 
@@ -197,7 +200,7 @@ export class ViewController {
 		const settings = this.getSettings();
 		let iconName = 'sparkles';
 		const t = createTranslator();
-		this.statusBarItem.title = t(`tooltip.${settings.globalMode || 'auto'}`);
+		this.updateTooltip();
 		let text = t('status.auto');
 
 		switch (settings.globalMode) {

@@ -16,6 +16,8 @@ export interface FolderRule {
 }
 
 export interface DynamicLockSettings {
+	showStatusReason: boolean;
+	showTabReason: boolean;
 	rules: Rule[];
 	folderRules: FolderRule[];
 	defaultMode: 'keep' | ViewMode;
@@ -26,6 +28,8 @@ export interface DynamicLockSettings {
 }
 
 export const DEFAULT_SETTINGS: DynamicLockSettings = {
+	showStatusReason: true,
+	showTabReason: true,
 	rules: [],
 	folderRules: [],
 	defaultMode: 'keep',

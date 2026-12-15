@@ -29,6 +29,21 @@ function element() {
   };
 }
 
+function tabHeader() {
+  const header = element();
+  const title = { before(icon) { icon.nextElementSibling = title; } };
+  header.querySelector = selector => selector === '.workspace-tab-header-inner-title' ? title : header.icon;
+  header.createSpan = () => {
+    assert.ok(!header.icon, 'only one lock per tab');
+    header.icon = {
+      remove() { delete header.icon; },
+      getAttribute() { return this.tooltip; },
+    };
+    return header.icon;
+  };
+  return header;
+}
+
 class TFolder {
   constructor(path) { this.path = path; }
 }
@@ -44,7 +59,7 @@ class MarkdownView {
     this.file = file;
     this.workspace = workspace;
     this.mode = 'source';
-    this.leaf = { view: this, tabHeaderEl: element() };
+    this.leaf = { view: this, tabHeaderEl: tabHeader() };
     this.writes = 0;
   }
   getMode() { return this.mode; }
@@ -108,6 +123,7 @@ const context = {
   module: { exports: {} }, console: { debug() {}, error: console.error },
   require: () => ({
     Plugin, MarkdownView, Notice: class { constructor(message) { notices.push(message); } }, setIcon() {},
+    setTooltip(el, text) { el.tooltip = text; },
     getLanguage: () => appLanguage,
     PluginSettingTab: class { constructor() { this.containerEl = element(); } },
     Setting, AbstractInputSuggest: class {}, TFolder, Component,
@@ -125,6 +141,8 @@ async function fixture(settings = {}) {
   const views = ['one.md', 'two.md'].map(path => new MarkdownView({ path, stat: {
     ctime: Date.now(), mtime: Date.now(),
   } }, workspace));
+  workspace.activeView = views[0];
+  workspace.getActiveViewOfType = type => workspace.activeView instanceof type ? workspace.activeView : null;
   workspace.getLeavesOfType = () => views.map(view => view.leaf);
   workspace.onLayoutReady = callback => { workspace.ready = callback; };
   const plugin = new DynamicLockPlugin();
@@ -604,4 +622,137 @@ test('days input commits only whole positive days and restores the last saved va
     assert.equal(plugin.saved.timeLockDays, 12);
     assert.equal(field.inputEl.value, '12');
   }
+});
+
+const autoHint = 'Click to set global mode to Locked.';
+
+function reasonToggles(plugin) {
+  const tab = plugin.settingTab;
+  tab.display();
+  const findToggle = name => tab.containerEl.children.find(row => row.name === name).controls[0];
+  return [findToggle('Show rule in the status bar'), findToggle('Show lock reason on tabs')];
+}
+
+test('both explanations default on, persist independently and never disable the lock', async () => {
+  const { plugin, view } = await archiveFixture();
+  const [statusToggle, tabToggle] = reasonToggles(plugin);
+  const header = view.leaf.tabHeaderEl;
+  const status = plugin.statusBarItem;
+  assert.equal(statusToggle.value, true);
+  assert.equal(tabToggle.value, true);
+  assert.equal(status.children.at(-1).text.trim(), 'Auto');
+  const reason = 'Locked by the Archive/ folder rule.';
+  assert.equal(status.tooltip, reason + '\n\n' + autoHint);
+  assert.equal(header.icon.tooltip, reason);
+  for (const [showStatus, showTab] of [[false, false], [true, false], [true, true], [false, true], [false, false]]) {
+    await statusToggle.change(showStatus);
+    await tabToggle.change(showTab);
+    assert.equal(plugin.saved.showStatusReason, showStatus);
+    assert.equal(plugin.saved.showTabReason, showTab);
+    assert.equal(status.tooltip, showStatus ? reason + '\n\n' + autoHint : autoHint);
+    assert.equal(header.icon?.tooltip, showTab ? reason : undefined);
+    assert.ok(header.classes.has('dynamic-lock-locked'));
+    await view.setState({ mode: 'source' });
+    assert.equal(view.mode, 'preview');
+  }
+});
+
+test('loading saved preferences preserves explicit opt-outs and enables missing options', async () => {
+  for (const saved of [{ showStatusReason: false }, { showTabReason: false },
+    { showStatusReason: false, showTabReason: false }]) {
+    const { plugin } = await fixture(saved);
+    const [status, tab] = reasonToggles(plugin);
+    assert.equal(status.value, saved.showStatusReason ?? true);
+    assert.equal(tab.value, saved.showTabReason ?? true);
+  }
+});
+
+test('tab reasons follow each note while the status bar follows only the active Markdown view', async () => {
+  const { plugin, views, workspace, metadataCache, caches } = await fixture({
+    showStatusReason: true, showTabReason: true,
+    rules: [{ attribute: 'status', value: 'done', mode: 'preview', locked: true }],
+    folderRules: [{ path: 'Docs/', mode: 'preview', locked: true }],
+  });
+  await views[0].setState({ file: 'Docs/test.md', mode: 'source' });
+  await setImmediate();
+  caches.set('two.md', { frontmatter: { status: 'done' } });
+  metadataCache.trigger('changed', views[1].file);
+  await setImmediate();
+  const status = plugin.statusBarItem;
+  const [first, second] = views.map(v => v.leaf.tabHeaderEl);
+  assert.equal(first.icon.tooltip, 'Locked by the Docs/ folder rule.');
+  assert.equal(second.icon.tooltip, 'Locked by the status = done rule.');
+  assert.equal(status.tooltip, first.icon.tooltip + '\n\n' + autoHint);
+  workspace.activeView = views[1];
+  workspace.trigger('active-leaf-change');
+  await setImmediate();
+  assert.equal(status.tooltip, second.icon.tooltip + '\n\n' + autoHint);
+  workspace.activeView = null;
+  views.pop();
+  workspace.trigger('active-leaf-change');
+  await setImmediate();
+  assert.equal(status.tooltip, autoHint);
+  assert.equal(second.icon, undefined);
+  plugin.onunload();
+  assert.equal(first.icon, undefined);
+});
+
+test('Korean reasons show the winning lock rule even under global reading', async () => {
+  appLanguage = 'ko';
+  try {
+    const { plugin, view, caches, metadataCache } = await archiveFixture();
+    Object.assign(plugin.settings, { showTabReason: true, showStatusReason: true,
+      rules: [{ attribute: 'status', value: 'done', mode: 'preview', locked: true }] });
+    caches.set(view.file.path, { frontmatter: { status: 'done' } });
+    await command(plugin, 'set-global-mode-reading');
+    const header = view.leaf.tabHeaderEl;
+    const reason = '‘status = done’ 규칙으로 잠겨 있어요.';
+    assert.equal(header.icon.tooltip, reason);
+    assert.equal(plugin.statusBarItem.tooltip, reason + '\n\n클릭하면 전역 모드가 편집으로 바뀌어요.');
+    caches.delete(view.file.path);
+    metadataCache.trigger('changed', view.file);
+    await setImmediate();
+    assert.equal(header.icon.tooltip, '‘Archive/’ 폴더 규칙으로 잠겨 있어요.');
+  } finally {
+    appLanguage = 'en';
+  }
+});
+
+test('changing tooltip preferences preserves manual modes and omits redundant details', async () => {
+  const { plugin, views } = await fixture({
+    showStatusReason: true, showTabReason: true,
+    folderRules: [{ path: 'Docs', mode: 'preview' }],
+  });
+  const status = plugin.statusBarItem;
+  assert.equal(status.tooltip, autoHint);
+  await views[0].setState({ file: 'Docs/file.md', mode: 'source' });
+  await setImmediate();
+  assert.equal(status.tooltip, 'The Docs folder rule opened this note in Reading mode.\n\n' + autoHint);
+  assert.equal(views[0].leaf.tabHeaderEl.icon, undefined);
+  await views[0].setState({ mode: 'source' });
+  await setImmediate();
+  const [statusToggle, tabToggle] = reasonToggles(plugin);
+  await statusToggle.change(false);
+  await tabToggle.change(false);
+  await statusToggle.change(true);
+  assert.equal(views[0].mode, 'source');
+  assert.equal(status.tooltip, autoHint);
+  await command(plugin, 'set-global-mode-reading');
+  assert.equal(status.tooltip, 'Click to set global mode to Editing.');
+});
+
+test('status tooltip explains age rules without adding a tab lock', async () => {
+  const { plugin, views, metadataCache } = await fixture({
+    showStatusReason: true, showTabReason: true, timeLockEnabled: true, timeLockMetric: 'mtime', timeLockDays: 1,
+  });
+  views[0].file.stat.mtime -= 2 * 86400000;
+  metadataCache.trigger('changed', views[0].file);
+  await setImmediate();
+  assert.match(plugin.statusBarItem.tooltip, /last modified over a day ago/);
+  assert.equal(views[0].leaf.tabHeaderEl.icon, undefined);
+  plugin.settings.timeLockMetric = 'ctime';
+  plugin.settings.timeLockDays = 30;
+  views[0].file.stat.ctime -= 31 * 86400000;
+  await plugin.saveSettings();
+  assert.match(plugin.statusBarItem.tooltip, /created over 30 days ago/);
 });

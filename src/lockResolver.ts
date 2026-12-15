@@ -2,9 +2,17 @@ import { App, TFile } from 'obsidian';
 import { DynamicLockSettings, ViewMode } from './types';
 import { matchFolderRule } from './folderRules';
 
-export type RuleLockReason =
+type RuleReason =
 	| { type: 'property'; attribute: string; value: string }
-	| { type: 'folder'; path: string };
+	| { type: 'folder'; path: string }
+	| { type: 'age'; metric: DynamicLockSettings['timeLockMetric']; days: number }
+	| { type: 'global' };
+
+export interface ResolvedRule {
+	mode: ViewMode;
+	locked: boolean;
+	reason: RuleReason;
+}
 
 /**
  * Determines the required view mode for a file based on the priority system:
@@ -19,7 +27,7 @@ export function resolveViewRule(
 	app: App,
 	file: TFile,
 	settings: DynamicLockSettings
-): { mode: ViewMode; locked: boolean; lockReason?: RuleLockReason } | null {
+): ResolvedRule | null {
 	const { globalMode, rules, folderRules } = settings;
 
 	const frontmatter = app.metadataCache.getFileCache(file)?.frontmatter;
@@ -30,14 +38,14 @@ export function resolveViewRule(
 	if (match) {
 		const locked = match.mode === 'preview' && (match.locked ?? match.keepReading) === true;
 		const mode = globalMode === 'force-reading' ? 'preview' : match.mode;
-		if (!locked) return { mode, locked };
-		const lockReason: RuleLockReason = 'attribute' in match
+		if (!locked && globalMode === 'force-reading') return { mode, locked, reason: { type: 'global' } };
+		const reason: RuleReason = 'attribute' in match
 			? { type: 'property', attribute: match.attribute, value: match.value }
 			: { type: 'folder', path: match.path };
-		return { mode, locked, lockReason };
+		return { mode, locked, reason };
 	}
 
-	if (globalMode === 'force-reading') return { mode: 'preview', locked: false };
+	if (globalMode === 'force-reading') return { mode: 'preview', locked: false, reason: { type: 'global' } };
 
 	// 4. Time-based Lock
 	if (settings.timeLockEnabled) {
@@ -54,7 +62,10 @@ export function resolveViewRule(
 					threshold: settings.timeLockDays,
 					metric: settings.timeLockMetric
 				});
-				return { mode: 'preview', locked: false };
+				return {
+					mode: 'preview', locked: false,
+					reason: { type: 'age', metric: settings.timeLockMetric, days: settings.timeLockDays },
+				};
 			}
 		}
 	}
@@ -62,7 +73,7 @@ export function resolveViewRule(
 	// 5. Force Editing
 	if (globalMode === 'force-editing') {
 		console.debug('[DynamicLock] Rule matched: Global force-editing');
-		return { mode: 'source', locked: false };
+		return { mode: 'source', locked: false, reason: { type: 'global' } };
 	}
 
 	// 6. No match
