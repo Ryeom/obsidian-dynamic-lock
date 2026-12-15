@@ -756,3 +756,38 @@ test('status tooltip explains age rules without adding a tab lock', async () => 
   await plugin.saveSettings();
   assert.match(plugin.statusBarItem.tooltip, /created over 30 days ago/);
 });
+
+test('a missing property does not override a folder lock with a literal undefined rule', async () => {
+  const { view, plugin, caches, metadataCache } = await archiveFixture();
+  plugin.settings.rules = [{ attribute: 'status', value: 'undefined', mode: 'source' }];
+  caches.set(view.file.path, { frontmatter: { title: 'Missing property' } });
+  await plugin.saveSettings();
+  await view.setState({ mode: 'source' });
+  assert.equal(view.mode, 'preview');
+  assert.equal(view.leaf.tabHeaderEl.icon.tooltip, 'Locked by the Archive/ folder rule.');
+
+  caches.set(view.file.path, { frontmatter: { status: 'undefined' } });
+  metadataCache.trigger('changed', view.file);
+  await setImmediate();
+  assert.equal(view.mode, 'source');
+  assert.equal(view.leaf.tabHeaderEl.icon, undefined);
+});
+
+test('template tokens in property values and paths stay literal in both tooltips', async () => {
+  const { plugin, views, caches, metadataCache } = await fixture({
+    rules: [{ attribute: 'status', value: '{{mode}}', mode: 'preview', locked: true }],
+    folderRules: [{ path: 'Archive/{{mode}}/', mode: 'preview', locked: true }],
+  });
+  const view = views[0];
+  caches.set(view.file.path, { frontmatter: { status: '{{mode}}' } });
+  metadataCache.trigger('changed', view.file);
+  await setImmediate();
+  const check = reason => {
+    assert.equal(view.leaf.tabHeaderEl.icon.tooltip, reason);
+    assert.equal(plugin.statusBarItem.tooltip, reason + '\n\n' + autoHint);
+  };
+  check('Locked by the status = {{mode}} rule.');
+  await view.setState({ file: 'Archive/{{mode}}/Example.md', mode: 'preview' });
+  await setImmediate();
+  check('Locked by the Archive/{{mode}}/ folder rule.');
+});

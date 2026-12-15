@@ -31,7 +31,10 @@ export function resolveViewRule(
 	const { globalMode, rules, folderRules } = settings;
 
 	const frontmatter = app.metadataCache.getFileCache(file)?.frontmatter;
-	const property = frontmatter && rules.find(rule => String(frontmatter[rule.attribute]) === rule.value);
+	const property = frontmatter && rules.find(({ attribute, value }) =>
+		Object.prototype.hasOwnProperty.call(frontmatter, attribute) &&
+		String(frontmatter[attribute]) === value
+	);
 	const match = property ?? matchFolderRule(file.path, folderRules);
 
 	// Global Reading changes the opening mode, but only the winning rule can block editing.

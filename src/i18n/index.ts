@@ -32,11 +32,11 @@ export function createTranslator(
 				break;
 			}
 		}
-		if (params) {
-			for (const [name, value] of Object.entries(params)) {
-				message = message.split(`{{${name}}}`).join(value);
-			}
-		}
-		return message;
+		if (!params) return message;
+		// Only interpolate the message itself. Rule values may contain template syntax.
+		return message.replace(/\{\{(\w+)\}\}/g, (token, name: string) => {
+			const value = params[name];
+			return typeof value === 'string' ? value : token;
+		});
 	};
 }
