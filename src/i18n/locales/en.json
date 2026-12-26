@@ -32,6 +32,8 @@
   "notice.force-reading": "Dynamic Lock: Switched to reading mode",
   "notice.force-editing": "Dynamic Lock: Switched to editing mode",
   "reasons.heading": "Display settings",
+  "showStatusBar.name": "Show global mode in the status bar",
+  "showStatusBar.description": "Click the global mode to switch modes. You can still switch from settings or the command palette when hidden.",
   "showStatusReason.name": "Show rule in the status bar",
   "showStatusReason.description": "Hover over the global mode to see why the active note opened in its current mode.",
   "showTabIcon.name": "Show editing status on tabs",

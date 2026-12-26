@@ -16,6 +16,7 @@ export interface FolderRule {
 }
 
 export interface DynamicLockSettings {
+	showStatusBar: boolean;
 	showStatusReason: boolean;
 	showTabIcon: boolean;
 	showTabReason: boolean;
@@ -29,6 +30,7 @@ export interface DynamicLockSettings {
 }
 
 export const DEFAULT_SETTINGS: DynamicLockSettings = {
+	showStatusBar: true,
 	showStatusReason: true,
 	showTabIcon: true,
 	showTabReason: true,

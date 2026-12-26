@@ -149,20 +149,23 @@ export class DynamicLockSettingTab extends PluginSettingTab {
 	private renderDisplay(): void {
 		const t = createTranslator();
 		new Setting(this.containerEl).setName(t('reasons.heading')).setHeading();
-		const displayToggle = (key: 'showStatusReason' | 'showTabIcon' | 'showTabReason', parent = this.containerEl) =>
-			new Setting(parent)
-				.setName(t(`${key}.name`))
-				.setDesc(t(`${key}.description`))
-				.addToggle(toggle => toggle
-					.setValue(this.plugin.settings[key])
-					.onChange(async enabled => {
-						if (key === 'showTabIcon') tabReason.setDisabled(!enabled);
-						await this.plugin.saveSettings(next => { next[key] = enabled; }, false);
-					}));
-		displayToggle('showStatusReason').setClass('dynamic-lock-single');
-		const iconOptions = createSettingGroup(this.containerEl, t('showTabIcon.name'));
-		displayToggle('showTabIcon', iconOptions);
-		const tabReason = displayToggle('showTabReason', iconOptions)
-			.setDisabled(!this.plugin.settings.showTabIcon);
+		for (const [visibility, reason] of [
+			['showStatusBar', 'showStatusReason'],
+			['showTabIcon', 'showTabReason'],
+		] as const) {
+			const group = createSettingGroup(this.containerEl, t(`${visibility}.name`));
+			const displayToggle = (key: typeof visibility | typeof reason) =>
+				new Setting(group)
+					.setName(t(`${key}.name`))
+					.setDesc(t(`${key}.description`))
+					.addToggle(toggle => toggle
+						.setValue(this.plugin.settings[key])
+						.onChange(async enabled => {
+							if (key === visibility) reasonSetting.setDisabled(!enabled);
+							await this.plugin.saveSettings(next => { next[key] = enabled; }, false);
+						}));
+			displayToggle(visibility);
+			const reasonSetting = displayToggle(reason).setDisabled(!this.plugin.settings[visibility]);
+		}
 	}
 }

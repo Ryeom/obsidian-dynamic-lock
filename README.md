@@ -62,9 +62,10 @@ The status bar shows the **global mode**. A crossed-out pencil appears on the ta
 
 ### See why a rule applies
 
-All three options in **Settings → Dynamic Lock → Display settings** are on by default. Changing them leaves the note’s mode and rules intact.
+All options in **Settings → Dynamic Lock → Display settings** are on by default. Changing them leaves the note’s mode and rules intact.
 
-- **Show rule in the status bar** explains which property, folder, or age rule set the active note’s mode. If you switched manually or no such rule applies, only the click hint appears.
+- **Show global mode in the status bar** controls the Dynamic Lock item. When hidden, you can still switch modes in settings or from the command palette.
+  - **Show rule in the status bar** explains which property, folder, or age rule set the active note’s mode. If you switched manually or no such rule applies, only the click hint appears. Hiding the item preserves this preference.
 - **Show editing status on tabs** controls the crossed-out pencil on read-only tabs.
   - **Show lock reason on tabs** shows the matching rule when you hover over the pencil. Hiding tab icons disables this tooltip and remembers your preference for when you turn the icons back on.
 

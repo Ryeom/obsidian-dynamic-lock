@@ -23,6 +23,7 @@ function element() {
     classes, children: [], text: '', scrollTop: 0,
     addClass: name => classes.add(name),
     removeClass: (...names) => names.forEach(name => classes.delete(name)),
+    toggle(show) { this.hidden = !show; },
     empty() { this.children = []; this.scrollTop = 0; },
     createSpan() { const child = element(); this.children.push(child); return child; },
     createDiv() { const child = element(); this.children.push(child); return child; },
@@ -642,8 +643,44 @@ function reasonToggles(plugin) {
   tab.display();
   const findToggle = name => settingRows(tab).find(row => row.name === name).controls[0];
   return [findToggle('Show rule in the status bar'), findToggle('Show lock reason on tabs'),
-    findToggle('Show editing status on tabs')];
+    findToggle('Show editing status on tabs'), findToggle('Show global mode in the status bar')];
 }
+
+test('hiding the status bar item preserves locks and restores the current mode and tooltip', async () => {
+  const { plugin, view } = await archiveFixture();
+  const [reason, , , visibility] = reasonToggles(plugin);
+  const item = plugin.statusBarItem;
+  assert.equal(visibility.value, true);
+  assert.equal(item.hidden, false);
+  await visibility.change(false);
+  assert.equal(item.hidden, true);
+  assert.equal(reason.disabled, true);
+  assert.equal(plugin.saved.showStatusBar, false);
+  assert.equal(plugin.saved.showStatusReason, true);
+  await command(plugin, 'set-global-mode-editing');
+  assert.equal(item.hidden, true);
+  await view.setState({ mode: 'source' });
+  assert.equal(view.mode, 'preview');
+  assert.equal(view.leaf.tabHeaderEl.icon.renderedIcon, 'pencil-off');
+  await visibility.change(true);
+  assert.equal(reason.disabled, false);
+  assert.equal(item.hidden, false);
+  assert.equal(item.children.at(-1).text.trim(), 'Editing');
+  assert.equal(item.tooltip, 'Locked by the Archive/ folder rule.\n\nClick to set global mode to Auto.');
+});
+
+test('a hidden status bar item stays hidden on startup and remembers a disabled tooltip', async () => {
+  const { plugin } = await archiveFixture({ showStatusBar: false, showStatusReason: false });
+  const [reason, , , visibility] = reasonToggles(plugin);
+  assert.equal(plugin.statusBarItem.hidden, true);
+  assert.equal(visibility.value, false);
+  assert.equal(reason.disabled, true);
+  await visibility.change(true);
+  assert.equal(plugin.saved.showStatusBar, true);
+  assert.equal(plugin.saved.showStatusReason, false);
+  assert.equal(reason.disabled, false);
+  assert.equal(plugin.statusBarItem.tooltip, autoHint);
+});
 
 test('hiding tab icons preserves read-only rules across tabs and manual modes on other notes', async () => {
   const { plugin, view, views, workspace } = await archiveFixture();
@@ -966,12 +1003,14 @@ test('each group starts with its parent and keeps the header when its list becom
   };
   const initial = groups();
   assert.deepEqual(Object.keys(initial), [
-    'Property rules', 'Folder rules', 'Open older notes in Reading', 'Global mode', 'Show editing status on tabs',
+    'Property rules', 'Folder rules', 'Open older notes in Reading', 'Global mode',
+    'Show global mode in the status bar', 'Show editing status on tabs',
   ]);
   assert.equal(initial['Property rules'].length, 1);
   assert.deepEqual(initial['Folder rules'].map(row => row.controls[0].value), ['Archive/', 'Drafts/']);
   assert.deepEqual(initial['Open older notes in Reading'].map(row => row.name), ['Measure from', 'Age in days']);
   assert.equal(initial['Global mode'][0].name, 'Default mode');
+  assert.equal(initial['Show global mode in the status bar'][0].name, 'Show rule in the status bar');
   assert.equal(initial['Show editing status on tabs'][0].name, 'Show lock reason on tabs');
   await initial['Property rules'][0].controls.at(-1).click();
   assert.deepEqual(groups()['Property rules'], []);

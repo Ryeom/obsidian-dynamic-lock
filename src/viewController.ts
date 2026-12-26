@@ -162,8 +162,9 @@ export class ViewController {
 	}
 
 	private updateTooltip(rule?: ResolvedRule | null): void {
-		if (!this.statusBarItem) return;
-		const tooltip = statusTooltip(this.getSettings(), rule);
+		const settings = this.getSettings();
+		if (!this.statusBarItem || !settings.showStatusBar) return;
+		const tooltip = statusTooltip(settings, rule);
 		if (tooltip === this.lastTooltip) return;
 		this.lastTooltip = tooltip;
 		setTooltip(this.statusBarItem, tooltip, { placement: 'top' });
@@ -171,11 +172,13 @@ export class ViewController {
 
 	updateStatusBar(): void {
 		if (!this.statusBarItem) return;
+		const settings = this.getSettings();
+		this.statusBarItem.toggle(settings.showStatusBar);
+		if (!settings.showStatusBar) return;
 
 		this.statusBarItem.empty();
 		this.statusBarItem.removeClass('mod-error', 'mod-success');
 
-		const settings = this.getSettings();
 		let iconName = 'sparkles';
 		const t = createTranslator();
 		this.updateTooltip();
