@@ -1,4 +1,5 @@
 import { App, Component, DropdownComponent, PluginSettingTab, Setting } from 'obsidian';
+import type { FolderRule } from './types';
 import type DynamicLockPlugin from './main';
 import { createTranslator } from './i18n';
 import { createSettingGroup } from './settingGroup';
@@ -7,6 +8,8 @@ import { renderRuleLists } from './ruleSettings';
 export class DynamicLockSettingTab extends PluginSettingTab {
 	private controls = new Component();
 	private syncOpeningMode?: () => void;
+	private folderInputs = new Map<FolderRule, HTMLInputElement>();
+	private revision = 0;
 
 	constructor(app: App, private plugin: DynamicLockPlugin) {
 		super(app, plugin);
@@ -14,6 +17,8 @@ export class DynamicLockSettingTab extends PluginSettingTab {
 
 	hide(): void {
 		this.syncOpeningMode = undefined;
+		this.folderInputs.clear();
+		this.revision++;
 		this.controls.unload();
 	}
 
@@ -30,12 +35,26 @@ export class DynamicLockSettingTab extends PluginSettingTab {
 			.setDesc(t('rules.priority'))
 			.setHeading()
 			.setClass('dynamic-lock-rules-title');
-		renderRuleLists(containerEl, this.plugin, () => this.display());
+		renderRuleLists(containerEl, this.plugin, () => this.refreshIfVisible(), this.folderInputs);
 		this.renderAgeRule();
 		this.renderAdvanced();
 		this.renderDisplay();
 
 		containerEl.scrollTop = scrollTop;
+	}
+
+	refreshIfVisible(): void {
+		if (this.syncOpeningMode) this.display();
+	}
+
+	// A rollback or a rule-list redraw can replace controls while another edit is queued.
+	get renderRevision(): number {
+		return this.revision;
+	}
+
+	refreshFolderPath(rule: FolderRule): void {
+		const input = this.folderInputs.get(rule);
+		if (input) input.value = rule.path;
 	}
 
 	private renderAgeRule(): void {
@@ -48,9 +67,9 @@ export class DynamicLockSettingTab extends PluginSettingTab {
 			.addToggle(toggle => toggle
 				.setValue(settings.timeLockEnabled)
 				.onChange(async enabled => {
-					settings.timeLockEnabled = enabled;
-					await this.plugin.saveSettings();
-					this.display();
+					if (await this.plugin.saveSettings(next => { next.timeLockEnabled = enabled; })) {
+						this.refreshIfVisible();
+					}
 				}));
 
 		if (!settings.timeLockEnabled) return;
@@ -62,8 +81,7 @@ export class DynamicLockSettingTab extends PluginSettingTab {
 				.setValue(settings.timeLockMetric)
 				.onChange(async value => {
 					if (value !== 'ctime' && value !== 'mtime') return;
-					settings.timeLockMetric = value;
-					await this.plugin.saveSettings();
+					await this.plugin.saveSettings(next => { next.timeLockMetric = value; });
 				}));
 
 		new Setting(ageOptions)
@@ -77,8 +95,7 @@ export class DynamicLockSettingTab extends PluginSettingTab {
 				this.controls.registerDomEvent(input, 'change', async () => {
 					const days = Number(input.value);
 					if (/^[0-9]+$/.test(input.value) && Number.isSafeInteger(days) && days > 0) {
-						settings.timeLockDays = days;
-						await this.plugin.saveSettings();
+						await this.plugin.saveSettings(next => { next.timeLockDays = days; });
 					}
 					text.setValue(String(settings.timeLockDays));
 				});
@@ -101,9 +118,7 @@ export class DynamicLockSettingTab extends PluginSettingTab {
 					.addOption('force-editing', t('status.force-editing'))
 					.onChange(async mode => {
 						if (mode !== 'auto' && mode !== 'force-reading' && mode !== 'force-editing') return;
-						settings.globalMode = mode;
-						this.syncOpeningMode?.();
-						await this.plugin.saveSettings();
+						await this.plugin.setGlobalMode(mode, false);
 					});
 			});
 		const fallback = new Setting(modeOptions)
@@ -115,8 +130,7 @@ export class DynamicLockSettingTab extends PluginSettingTab {
 				.setValue(settings.defaultMode)
 				.onChange(async mode => {
 					if (settings.globalMode !== 'auto' || (mode !== 'keep' && mode !== 'source' && mode !== 'preview')) return;
-					settings.defaultMode = mode;
-					await this.plugin.saveSettings();
+					await this.plugin.saveSettings(next => { next.defaultMode = mode; });
 				}));
 
 		this.syncOpeningMode = () => {
@@ -142,9 +156,8 @@ export class DynamicLockSettingTab extends PluginSettingTab {
 				.addToggle(toggle => toggle
 					.setValue(this.plugin.settings[key])
 					.onChange(async enabled => {
-						this.plugin.settings[key] = enabled;
 						if (key === 'showTabIcon') tabReason.setDisabled(!enabled);
-						await this.plugin.saveSettings(false);
+						await this.plugin.saveSettings(next => { next[key] = enabled; }, false);
 					}));
 		displayToggle('showStatusReason').setClass('dynamic-lock-single');
 		const iconOptions = createSettingGroup(this.containerEl, t('showTabIcon.name'));

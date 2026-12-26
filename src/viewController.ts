@@ -8,14 +8,12 @@ import { createTranslator } from './i18n';
 export interface ViewControllerDeps {
 	app: App;
 	getSettings: () => DynamicLockSettings;
-	saveSettings: () => Promise<void>;
 	statusBarItem: HTMLElement;
 }
 
 export class ViewController {
 	private app: App;
 	private getSettings: () => DynamicLockSettings;
-	private saveSettings: () => Promise<void>;
 	private statusBarItem: HTMLElement;
 	private lastLocation = new WeakMap<MarkdownView, { file: TFile; folder: string }>();
 	private lastModePerView = new WeakMap<MarkdownView, string>();
@@ -33,7 +31,6 @@ export class ViewController {
 	constructor(deps: ViewControllerDeps) {
 		this.app = deps.app;
 		this.getSettings = deps.getSettings;
-		this.saveSettings = deps.saveSettings;
 		this.statusBarItem = deps.statusBarItem;
 	}
 
@@ -140,9 +137,11 @@ export class ViewController {
 		this.lastRequiredMode.set(view, requiredMode);
 
 		const shouldApply = locked || isNavigation || applyDefault || (ruleChanged && !this.manualModeViews.has(view));
-		const mode = shouldApply ? requiredMode ?? (settings.defaultMode !== 'keep' ? settings.defaultMode : null) : null;
-		if (mode && view.getMode() !== mode) {
-			await view.setState({ ...view.getState(), mode }, { history: false });
+		if (shouldApply) {
+			const mode = requiredMode ?? (settings.defaultMode !== 'keep' ? settings.defaultMode : null);
+			if (mode && view.getMode() !== mode) {
+				await view.setState({ ...view.getState(), mode }, { history: false });
+			}
 		}
 		if (this.removeGuards.has(view) && view.file === file) {
 			this.lastModePerView.set(view, view.getMode());
@@ -160,20 +159,6 @@ export class ViewController {
 	dispose(): void {
 		this.disposed = true;
 		this.releaseClosedViews(new Set());
-	}
-
-	async setGlobalMode(mode: DynamicLockSettings['globalMode']): Promise<void> {
-		const settings = this.getSettings();
-		const previousMode = settings.globalMode;
-		settings.globalMode = mode;
-		await this.saveSettings();
-
-		console.debug('[DynamicLock] Global mode changed:', {
-			from: previousMode,
-			to: mode
-		});
-
-		new Notice(createTranslator()(`notice.${mode}`));
 	}
 
 	private updateTooltip(rule?: ResolvedRule | null): void {

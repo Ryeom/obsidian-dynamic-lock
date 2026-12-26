@@ -14,11 +14,14 @@ export function matchFolderRule(filePath: string, rules: FolderRule[]): FolderRu
 	return match;
 }
 
-export function renameFolderRules(rules: FolderRule[], oldPath: string, newPath: string): boolean {
+export function renameFolderRules(
+	rules: FolderRule[], oldPath: string, newPath: string, onRename?: (rule: FolderRule) => void
+): boolean {
 	let changed = false;
 	for (const rule of rules) {
 		if (rule.path === oldPath || rule.path.startsWith(oldPath + '/')) {
 			rule.path = newPath + rule.path.slice(oldPath.length);
+			onRename?.(rule);
 			changed = true;
 		}
 	}

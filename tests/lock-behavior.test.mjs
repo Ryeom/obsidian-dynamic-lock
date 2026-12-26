@@ -983,3 +983,149 @@ test('each group starts with its parent and keeps the header when its list becom
   await settingRows(tab).find(row => row.name === 'Open older notes in Reading').controls[0].change(false);
   assert.deepEqual(groups()['Open older notes in Reading'], []);
 });
+
+test('failed mode changes restore both selectors, leave views alone and never announce success', async t => {
+  const { plugin, views } = await fixture({ defaultMode: 'source', globalMode: 'auto' });
+  const tab = plugin.settingTab;
+  tab.display();
+  const field = name => settingRows(tab).find(row => row.name === name).controls[0];
+  const start = notices.length;
+  t.mock.method(context.console, 'error', () => {});
+  plugin.saveData = async () => { throw new Error('Disk full'); };
+  const mode = field('Global mode');
+  mode.setValue('force-reading');
+  await mode.change('force-reading');
+  await command(plugin, 'set-global-mode-reading');
+  assert.equal(field('Global mode').value, 'auto');
+  assert.equal(field('Default mode').disabled, false);
+  assert.equal(field('Default mode').value, 'source');
+  assert.equal(plugin.settings.globalMode, 'auto');
+  assert.equal(plugin.statusBarItem.children.at(-1).text.trim(), 'Auto');
+  assert.equal(plugin.saved.globalMode, 'auto');
+  assert.deepEqual(views.map(view => view.mode), ['source', 'source']);
+  assert.equal(notices.length, start + 2);
+  for (const message of notices.slice(start)) assert.match(message, /could not save/i);
+});
+
+test('a pending or failed unlock cannot enable editing or leak into a queued display preference', async t => {
+  const { plugin, view } = await archiveFixture();
+  const tab = plugin.settingTab;
+  tab.display();
+  const firstRule = () => settingRows(tab).find(row => row.cls === 'dynamic-lock-rule');
+  const toggle = () => firstRule().controls.find(c => c.type === 'toggle');
+  const save = plugin.saveData.bind(plugin);
+  t.mock.method(context.console, 'error', () => {});
+  let reject;
+  const blocked = new Promise((_, fail) => { reject = fail; });
+  let writes = 0;
+  plugin.saveData = data => ++writes === 1 ? blocked : save(data);
+  const unlock = toggle().change(false);
+  const display = settingRows(tab).find(row => row.name === 'Show rule in the status bar').controls[0].change(false);
+  await setImmediate();
+  await view.setState({ mode: 'source' });
+  const during = view.mode;
+  reject(new Error('Disk full'));
+  await Promise.all([unlock, display]);
+  assert.equal(during, 'preview');
+  await view.setState({ mode: 'source' });
+  assert.equal(view.mode, 'preview');
+  assert.equal(toggle().value, true);
+  assert.equal(plugin.settings.folderRules[0].locked, true);
+  assert.equal(plugin.saved.folderRules[0].locked, true);
+  assert.equal(plugin.saved.showStatusReason, false);
+  assert.equal(settingRows(tab).find(row => row.name === 'Show rule in the status bar').controls[0].value, false);
+  assert.equal(writes, 2);
+});
+
+test('failed rule changes restore the saved list, mode, lock and text before another save', async t => {
+  const { plugin, view, caches, metadataCache } = await archiveFixture({
+    rules: [{ attribute: 'status', value: 'done', mode: 'preview', locked: true }],
+  });
+  caches.set(view.file.path, { frontmatter: { status: 'done' } });
+  metadataCache.trigger('changed', view.file);
+  await setImmediate();
+  t.mock.method(context.console, 'error', () => {});
+  const tab = plugin.settingTab;
+  tab.display();
+  const rows = () => settingRows(tab).filter(row => row.cls === 'dynamic-lock-rule');
+  const control = type => rows()[0].controls.find(c => c.type === type);
+  const save = plugin.saveData;
+  plugin.saveData = async () => { throw new Error('Disk full'); };
+  await control('toggle').change(false);
+  await control('dropdown').change('source');
+  await control('text').change('type');
+  await control('extra').click();
+  await settingRows(tab).find(row => row.name === 'Property rules').controls[0].click();
+  assert.equal(rows().length, 4);
+  assert.equal(control('text').value, 'status');
+  assert.equal(control('dropdown').value, 'preview');
+  assert.equal(control('toggle').value, true);
+  plugin.saveData = save;
+  await command(plugin, 'set-global-mode-editing');
+  assert.deepEqual(plugin.saved.rules, [{ attribute: 'status', value: 'done', mode: 'preview', locked: true }]);
+});
+
+test('an open settings tab tracks renamed parent folders without replacing unrelated inputs', async () => {
+  const { plugin, vault } = await archiveFixture();
+  const tab = plugin.settingTab;
+  tab.display();
+  tab.containerEl.scrollTop = 230;
+  const fields = () => settingRows(tab).filter(row => row.cls === 'dynamic-lock-rule').map(row => row.controls[0]);
+  const other = fields()[2];
+  other.inputEl.value = 'Archive2/unfinished';
+  vault.trigger('rename', new TFolder('Notes/Old'), 'Archive');
+  await setImmediate();
+  assert.deepEqual(fields().map(field => field.inputEl.value), ['Notes/Old/', 'Notes/Old/Drafts', 'Archive2/unfinished']);
+  assert.equal(fields()[2], other);
+  assert.equal(tab.containerEl.scrollTop, 230);
+  tab.hide();
+  vault.trigger('rename', new TFolder('New'), 'Notes/Old');
+  await setImmediate();
+  tab.display();
+  assert.deepEqual(fields().map(field => field.inputEl.value), ['New/', 'New/Drafts', 'Archive2']);
+});
+
+test('rename failures keep the moved folder locked, warn and persist the path on recovery', async t => {
+  const { plugin, view, vault } = await archiveFixture();
+  const tab = plugin.settingTab;
+  tab.display();
+  const save = plugin.saveData;
+  t.mock.method(context.console, 'error', () => {});
+  plugin.saveData = async () => { throw new Error('Disk full'); };
+  view.file.path = 'Moved/a.md';
+  vault.trigger('rename', new TFolder('Moved'), 'Archive');
+  await setImmediate();
+  assert.match(notices.at(-1), /could not save the new folder path/i);
+  assert.equal(settingRows(tab).find(row => row.cls === 'dynamic-lock-rule').controls[0].inputEl.value, 'Moved/');
+  assert.equal(plugin.saved.folderRules[0].path, 'Archive/');
+  await view.setState({ mode: 'source' });
+  assert.equal(view.mode, 'preview');
+  plugin.saveData = save;
+  await command(plugin, 'set-global-mode-auto');
+  assert.equal(plugin.saved.folderRules[0].path, 'Moved/');
+});
+
+test('repeated mode requests only announce the final successful choice after a failed write', async t => {
+  const { plugin } = await fixture({ globalMode: 'auto' });
+  const tab = plugin.settingTab;
+  tab.display();
+  const save = plugin.saveData.bind(plugin);
+  t.mock.method(context.console, 'error', () => {});
+  let writes = 0;
+  plugin.saveData = async data => {
+    if (++writes === 1) throw new Error('Disk full');
+    await save(data);
+  };
+  const start = notices.length;
+  await Promise.all([
+    command(plugin, 'set-global-mode-reading'),
+    command(plugin, 'set-global-mode-editing'),
+    command(plugin, 'set-global-mode-reading'),
+  ]);
+  assert.equal(plugin.saved.globalMode, 'force-reading');
+  assert.deepEqual(notices.slice(start), [
+    'Could not save the change. Your previous settings are still in effect.',
+    'Dynamic Lock: Switched to reading mode',
+  ]);
+  assert.equal(settingRows(tab).find(row => row.name === 'Global mode').controls[0].value, 'force-reading');
+});

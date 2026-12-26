@@ -53,6 +53,8 @@
   "rule.locked.name": "읽기 전용",
   "rule.locked.description": "이 규칙이 적용된 노트에서 편집 모드로 전환하는 걸 막아요.",
   "advanced.heading": "고급 설정",
+  "notice.settingsSaveFailed": "설정을 저장하지 못해 이전 설정을 유지했어요.",
+  "notice.folderRenameSaveFailed": "폴더 경로를 저장하지 못했어요. 지금은 새 경로를 사용하지만 재시작하면 이전 경로가 적용될 수 있어요.",
   "rules.heading": "내 규칙",
   "rules.priority": "여러 규칙이 맞으면 속성 → 폴더 → 기간 순으로 적용해요.\n읽기로 열어도 편집할 수 있어요. 편집을 막으려면 ‘읽기 전용’을 켜세요.",
   "rule.mode": "노트 열기 방식",

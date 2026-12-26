@@ -53,6 +53,8 @@
   "rule.locked.name": "Read-only",
   "rule.locked.description": "Block switching to Editing for notes that match this rule.",
   "advanced.heading": "Advanced settings",
+  "notice.settingsSaveFailed": "Could not save the change. Your previous settings are still in effect.",
+  "notice.folderRenameSaveFailed": "Could not save the new folder path. The old path may return after restart.",
   "rules.heading": "My rules",
   "rules.priority": "Priority · Property → folder → age\nOpening in Reading still allows edits. Turn on Read-only to block editing.",
   "rule.mode": "Opening mode",

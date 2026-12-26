@@ -2,7 +2,7 @@ import { AbstractInputSuggest, App, Setting, TFolder } from 'obsidian';
 import type DynamicLockPlugin from './main';
 import { createTranslator } from './i18n';
 import { createSettingGroup } from './settingGroup';
-import type { FolderRule, Rule } from './types';
+import type { DynamicLockSettings, FolderRule, Rule } from './types';
 
 class FolderSuggest extends AbstractInputSuggest<TFolder> {
 	inputEl: HTMLInputElement;
@@ -39,11 +39,14 @@ class FolderSuggest extends AbstractInputSuggest<TFolder> {
 	}
 }
 
-export function renderRuleLists(container: HTMLElement, plugin: DynamicLockPlugin, redraw: () => void): void {
+export function renderRuleLists(
+	container: HTMLElement, plugin: DynamicLockPlugin, redraw: () => void,
+	paths: Map<FolderRule, HTMLInputElement>
+): void {
 	const t = createTranslator();
 	const { rules, folderRules } = plugin.settings;
 
-	const list = (key: 'frontmatter' | 'folder', items: (Rule | FolderRule)[], add: () => void) => {
+	const list = (key: 'frontmatter' | 'folder', items: (Rule | FolderRule)[], add: (settings: DynamicLockSettings) => void) => {
 		const title = t(`${key}.heading`);
 		const group = createSettingGroup(container, title);
 		new Setting(group)
@@ -53,44 +56,58 @@ export function renderRuleLists(container: HTMLElement, plugin: DynamicLockPlugi
 			.addButton(button => button
 				.setButtonText(t(`${key}.add`))
 				.onClick(async () => {
-					add();
-					await plugin.saveSettings();
+					if (!await plugin.saveSettings(add)) return;
 					redraw();
 					// A long list can put the new row below the visible settings pane.
 					const inputs = container.querySelectorAll<HTMLInputElement>(`[data-dynamic-lock-rule="${key}"] input:first-child`);
 					inputs[inputs.length - 1]?.focus();
 				}));
-		for (const rule of items) renderRule(group, plugin, rule, redraw);
+		for (const rule of items) renderRule(group, plugin, rule, redraw, paths);
 	};
 
-	list('frontmatter', rules, () => rules.push({ attribute: '', value: '', mode: 'preview' }));
-	list('folder', folderRules, () => folderRules.push({ path: '', mode: 'preview' }));
+	list('frontmatter', rules, next => next.rules.push({ attribute: '', value: '', mode: 'preview' }));
+	list('folder', folderRules, next => next.folderRules.push({ path: '', mode: 'preview' }));
 }
 
-function renderRule(container: HTMLElement, plugin: DynamicLockPlugin, rule: Rule | FolderRule, redraw: () => void): void {
+function renderRule(
+	container: HTMLElement, plugin: DynamicLockPlugin, rule: Rule | FolderRule,
+	redraw: () => void, paths: Map<FolderRule, HTMLInputElement>
+): void {
 	const t = createTranslator();
 	const row = new Setting(container).setClass('dynamic-lock-rule');
 	const fields = row.controlEl.createDiv({ cls: 'dynamic-lock-condition' });
 	fields.setAttribute('data-dynamic-lock-rule', 'attribute' in rule ? 'frontmatter' : 'folder');
 
-	const addField = (label: string, value: string, update: (input: string) => void) => {
+	const key = 'attribute' in rule ? 'rules' : 'folderRules';
+	const editRule = (change: (target: Rule | FolderRule) => void) => plugin.saveSettings(next => {
+		const live: (Rule | FolderRule)[] = plugin.settings[key];
+		const target = next[key][live.indexOf(rule)];
+		if (target) change(target);
+	});
+
+	const addField = (label: string, value: string, field: 'attribute' | 'value' | 'path') => {
 		row.addText(text => {
 			fields.appendChild(text.inputEl);
 			text.inputEl.setAttribute('aria-label', label);
 			text.setPlaceholder(label).setValue(value).onChange(async input => {
-				update(input);
-				await plugin.saveSettings();
+				await editRule(target => {
+					if (field === 'path' && 'path' in target) target.path = input;
+					if (field !== 'path' && 'attribute' in target) target[field] = input;
+				});
 			});
-			if ('path' in rule) new FolderSuggest(plugin.app, text.inputEl);
+			if ('path' in rule) {
+				paths.set(rule, text.inputEl);
+				new FolderSuggest(plugin.app, text.inputEl);
+			}
 		});
 	};
 
 	if ('attribute' in rule) {
-		addField(t('frontmatter.attributePlaceholder'), rule.attribute, input => { rule.attribute = input; });
+		addField(t('frontmatter.attributePlaceholder'), rule.attribute, 'attribute');
 		fields.createSpan({ text: '=', cls: 'dynamic-lock-equals' });
-		addField(t('frontmatter.valuePlaceholder'), rule.value, input => { rule.value = input; });
+		addField(t('frontmatter.valuePlaceholder'), rule.value, 'value');
 	} else {
-		addField(t('folder.pathPlaceholder'), rule.path, input => { rule.path = input; });
+		addField(t('folder.pathPlaceholder'), rule.path, 'path');
 	}
 
 	row.addDropdown(dropdown => {
@@ -101,13 +118,14 @@ function renderRule(container: HTMLElement, plugin: DynamicLockPlugin, rule: Rul
 			.setValue(rule.mode)
 			.onChange(async value => {
 				if (value !== 'preview' && value !== 'source') return;
-				rule.mode = value;
-				if (value === 'source') {
-					rule.keepReading = false;
-					rule.locked = false;
-				}
-				await plugin.saveSettings();
-				redraw();
+				const saved = await editRule(target => {
+					target.mode = value;
+					if (value === 'source') {
+						target.keepReading = false;
+						target.locked = false;
+					}
+				});
+				if (saved) redraw();
 			});
 	});
 
@@ -117,8 +135,9 @@ function renderRule(container: HTMLElement, plugin: DynamicLockPlugin, rule: Rul
 			.setTooltip(`${t('rule.locked.name')}: ${t('rule.locked.description')}`, { delay: 100 })
 			.setValue(rule.locked ?? rule.keepReading ?? false)
 			.onChange(async value => {
-				rule.locked = value;
-				await plugin.saveSettings();
+				await editRule(target => {
+					if (target.mode === 'preview') target.locked = value;
+				});
 			}));
 	}
 
@@ -126,11 +145,11 @@ function renderRule(container: HTMLElement, plugin: DynamicLockPlugin, rule: Rul
 		.setIcon('trash-2')
 		.setTooltip(t('rule.delete'))
 		.onClick(async () => {
-			const rules: (Rule | FolderRule)[] = 'attribute' in rule ? plugin.settings.rules : plugin.settings.folderRules;
-			const index = rules.indexOf(rule);
-			if (index < 0) return;
-			rules.splice(index, 1);
-			await plugin.saveSettings();
-			redraw();
+			const saved = await plugin.saveSettings(next => {
+				const live: (Rule | FolderRule)[] = plugin.settings[key];
+				const index = live.indexOf(rule);
+				if (index >= 0) next[key].splice(index, 1);
+			});
+			if (saved) redraw();
 		}));
 }
