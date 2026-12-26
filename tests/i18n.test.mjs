@@ -63,9 +63,22 @@ test('older Obsidian versions without getLanguage can still render settings in E
   assert.equal(loadModule({})()('mode.reading'), 'Reading');
 });
 
-test('the included Korean translation covers every English message', async () => {
+test('Korean messages cover every English key and preserve its placeholders', async () => {
   const en = JSON.parse(await readFile('src/i18n/locales/en.json', 'utf8'));
   const ko = JSON.parse(await readFile('src/i18n/locales/ko.json', 'utf8'));
   assert.deepEqual(Object.keys(ko).sort(), Object.keys(en).sort());
-  for (const value of Object.values(ko)) assert.ok(typeof value === 'string' && value.trim());
+  const placeholders = text => (text.match(/\{\{\w+\}\}/g) ?? []).sort();
+  for (const [key, value] of Object.entries(ko)) {
+    assert.ok(typeof value === 'string' && value.trim(), key);
+    assert.deepEqual(placeholders(value), placeholders(en[key]), key);
+    assert.doesNotMatch(value, /요[.!?](?:\s|$)/, key);
+  }
+});
+
+test('Korean age explanations identify the reference date and the elapsed time', () => {
+  const t = createTranslator('ko');
+  assert.equal(t('tooltip.ageOne', { metric: t('tooltip.modified') }),
+    '이 노트는 마지막 수정일로부터 1일이 지나 읽기 모드로 열렸습니다.');
+  assert.equal(t('tooltip.age', { metric: t('tooltip.created'), days: '30' }),
+    '이 노트는 생성일로부터 30일이 지나 읽기 모드로 열렸습니다.');
 });

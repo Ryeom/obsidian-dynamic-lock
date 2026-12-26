@@ -316,9 +316,9 @@ test('Korean app language translates commands, status, and notices while preserv
       ['set-global-mode-editing', '일치하는 규칙이 없으면 편집으로 열기'],
     ]);
     for (const [id, status, notice] of [
-      ['set-global-mode-reading', '항상 읽기', '모든 노트를 읽기로 열어요. 읽기 전용이 아니면 편집할 수 있어요.'],
-      ['set-global-mode-editing', '기본 편집', '‘기본 편집’으로 전환했어요. 일치하는 규칙이 없으면 편집으로 열어요.'],
-      ['set-global-mode-auto', '자동', '‘자동’으로 전환했어요. 규칙과 기본 설정에 따라 노트를 열어요.'],
+      ['set-global-mode-reading', '항상 읽기', '전체 노트 열기 방식을 ‘항상 읽기’로 변경했습니다. 읽기 전용이 아닌 노트는 편집할 수 있습니다.'],
+      ['set-global-mode-editing', '기본 편집', '전체 노트 열기 방식을 ‘기본 편집’으로 변경했습니다. 일치하는 규칙이 없는 노트는 편집 모드로 엽니다.'],
+      ['set-global-mode-auto', '자동', '전체 노트 열기 방식을 ‘자동’으로 변경했습니다. 일치하는 규칙이 없으면 기본 설정에 따라 노트를 엽니다.'],
     ]) {
       await command(plugin, id);
       assert.equal(plugin.statusBarItem.children.at(-1).text.trim(), status);
@@ -798,6 +798,36 @@ test('tab reasons follow each note while the status bar follows only the active 
   assert.equal(first.icon, undefined);
 });
 
+test('Korean opening labels distinguish an editable reading rule from read-only', async () => {
+  appLanguage = 'ko';
+  try {
+    const { plugin, views } = await fixture({
+      folderRules: [{ path: '레퍼런스/', mode: 'preview' }],
+    });
+    const view = views[0];
+    await view.setState({ file: '레퍼런스/하위 폴더/노트.md', mode: 'source' });
+    await setImmediate();
+    assert.equal(view.mode, 'preview');
+    const hint = '\n\n클릭하면 전체 노트 열기 방식이 ‘항상 읽기’로 바뀝니다.';
+    assert.equal(plugin.statusBarItem.tooltip, '이 노트에 ‘읽기로 열기’ 규칙이 적용되었습니다.\n폴더 경로 · 레퍼런스/' + hint);
+    assert.equal(view.leaf.tabHeaderEl.icon, undefined);
+    await view.setState({ mode: 'source' });
+    await setImmediate();
+    assert.equal(view.mode, 'source');
+
+    plugin.settings.folderRules[0].locked = true;
+    await plugin.saveSettings();
+    await view.setState({ mode: 'source' });
+    assert.equal(view.mode, 'preview');
+    const reason = '이 노트는 폴더 규칙에 따라 읽기 전용입니다.\n폴더 경로 · 레퍼런스/';
+    assert.equal(notices.at(-1), reason);
+    assert.equal(view.leaf.tabHeaderEl.icon.tooltip, reason);
+    assert.equal(plugin.statusBarItem.tooltip, reason + hint);
+  } finally {
+    appLanguage = 'en';
+  }
+});
+
 test('Korean reasons show the winning lock rule even under global reading', async () => {
   appLanguage = 'ko';
   try {
@@ -807,15 +837,15 @@ test('Korean reasons show the winning lock rule even under global reading', asyn
     caches.set(view.file.path, { frontmatter: { status: 'done' } });
     await command(plugin, 'set-global-mode-reading');
     const header = view.leaf.tabHeaderEl;
-    const reason = '‘status = done’ 규칙으로 잠겨 있어요.';
+    const reason = '이 노트는 속성 규칙에 따라 읽기 전용입니다.\n노트 속성 · status = done';
     assert.equal(header.icon.tooltip, reason);
     await view.setState({ mode: 'source' });
     assert.equal(notices.at(-1), reason);
-    assert.equal(plugin.statusBarItem.tooltip, reason + '\n\n클릭하면 전체 노트 열기 방식이 ‘기본 편집’으로 바뀌어요.');
+    assert.equal(plugin.statusBarItem.tooltip, reason + '\n\n클릭하면 전체 노트 열기 방식이 ‘기본 편집’으로 바뀝니다.');
     caches.delete(view.file.path);
     metadataCache.trigger('changed', view.file);
     await setImmediate();
-    assert.equal(header.icon.tooltip, '‘Archive/’ 폴더 규칙으로 잠겨 있어요.');
+    assert.equal(header.icon.tooltip, '이 노트는 폴더 규칙에 따라 읽기 전용입니다.\n폴더 경로 · Archive/');
   } finally {
     appLanguage = 'en';
   }
