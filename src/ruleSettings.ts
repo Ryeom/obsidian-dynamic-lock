@@ -90,9 +90,12 @@ function renderRule(
 			fields.appendChild(text.inputEl);
 			text.inputEl.setAttribute('aria-label', label);
 			text.setPlaceholder(label).setValue(value).onChange(async input => {
+				if (field === 'path') {
+					if ('path' in rule) await plugin.saveFolderPath(rule, input);
+					return;
+				}
 				await editRule(target => {
-					if (field === 'path' && 'path' in target) target.path = input;
-					if (field !== 'path' && 'attribute' in target) target[field] = input;
+					if ('attribute' in target) target[field] = input;
 				});
 			});
 			if ('path' in rule) {

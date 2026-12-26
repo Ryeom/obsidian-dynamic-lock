@@ -52,9 +52,9 @@ export class DynamicLockSettingTab extends PluginSettingTab {
 		return this.revision;
 	}
 
-	refreshFolderPath(rule: FolderRule): void {
+	refreshFolderPath(rule: FolderRule, path: string): void {
 		const input = this.folderInputs.get(rule);
-		if (input) input.value = rule.path;
+		if (input) input.value = path;
 	}
 
 	private renderAgeRule(): void {
@@ -107,6 +107,7 @@ export class DynamicLockSettingTab extends PluginSettingTab {
 		const { settings } = this.plugin;
 		new Setting(this.containerEl).setName(t('advanced.heading')).setHeading();
 		let modeSelect: DropdownComponent;
+		let defaultSelect: DropdownComponent;
 		const modeOptions = createSettingGroup(this.containerEl, t('globalMode.name'));
 		const global = new Setting(modeOptions)
 			.setName(t('globalMode.name'))
@@ -123,21 +124,30 @@ export class DynamicLockSettingTab extends PluginSettingTab {
 			});
 		const fallback = new Setting(modeOptions)
 			.setName(t('defaultMode.name'))
-			.addDropdown(dropdown => dropdown
-				.addOption('keep', t('mode.keep'))
-				.addOption('preview', t('mode.reading'))
-				.addOption('source', t('mode.editing'))
-				.setValue(settings.defaultMode)
-				.onChange(async mode => {
-					if (settings.globalMode !== 'auto' || (mode !== 'keep' && mode !== 'source' && mode !== 'preview')) return;
-					await this.plugin.saveSettings(next => { next.defaultMode = mode; });
-				}));
+			.addDropdown(dropdown => {
+				defaultSelect = dropdown;
+				dropdown
+					.addOption('keep', t('mode.keep'))
+					.addOption('preview', t('mode.reading'))
+					.addOption('source', t('mode.editing'))
+					.onChange(async mode => {
+						if (this.plugin.pendingGlobalMode || settings.globalMode !== 'auto'
+							|| (mode !== 'keep' && mode !== 'source' && mode !== 'preview')) {
+							dropdown.setValue(settings.defaultMode);
+							return;
+						}
+						await this.plugin.saveSettings(next => { next.defaultMode = mode; });
+					});
+			});
 
 		this.syncOpeningMode = () => {
-			modeSelect.setValue(settings.globalMode);
-			global.setDesc(t(`globalMode.${settings.globalMode}`));
-			fallback.setDisabled(settings.globalMode !== 'auto')
-				.setDesc(t(settings.globalMode === 'auto' ? 'defaultMode.description' : 'defaultMode.inactive'));
+			const pending = this.plugin.pendingGlobalMode;
+			const mode = pending ?? settings.globalMode;
+			modeSelect.setValue(mode);
+			global.setDesc(t(`globalMode.${mode}`));
+			defaultSelect.setValue(settings.defaultMode);
+			fallback.setDisabled(pending !== undefined || mode !== 'auto')
+				.setDesc(t(mode === 'auto' ? 'defaultMode.description' : 'defaultMode.inactive'));
 		};
 		this.syncOpeningMode();
 	}

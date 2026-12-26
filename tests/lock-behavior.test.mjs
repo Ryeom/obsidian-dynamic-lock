@@ -172,6 +172,12 @@ async function command(plugin, id) {
   await setImmediate();
 }
 
+function deferred() {
+  let release;
+  const promise = new Promise(resolve => { release = resolve; });
+  return { promise, release };
+}
+
 test('saved global lock applies at startup, to both open panes', async () => {
   const { views } = await fixture({ globalMode: 'force-reading' });
   assert.deepEqual(views.map(view => view.mode), ['preview', 'preview']);
@@ -1053,6 +1059,38 @@ test('each group starts with its parent and keeps the header when its list becom
   assert.deepEqual(groups()['Open older notes in Reading'], []);
 });
 
+test('the default mode stays disabled through a global save and slow view refresh', async () => {
+  const { plugin, views } = await fixture({ defaultMode: 'source' });
+  const tab = plugin.settingTab;
+  tab.display();
+  const field = name => settingRows(tab).find(row => row.name === name).controls[0];
+  const write = deferred();
+  const refresh = deferred();
+  const save = plugin.saveData.bind(plugin);
+  plugin.saveData = async data => { await write.promise; await save(data); };
+  views[0].delay = refresh.promise;
+  const pending = field('Global mode').change('force-reading');
+  assert.equal(field('Default mode').disabled, true);
+  tab.display();
+  assert.equal(field('Default mode').disabled, true);
+  write.release();
+  await setImmediate();
+  assert.equal(plugin.saved.globalMode, 'force-reading');
+  const fallback = field('Default mode');
+  assert.equal(fallback.disabled, true);
+  // A change event can already be in flight when the field is disabled.
+  fallback.setValue('preview');
+  await fallback.change('preview');
+  assert.equal(fallback.value, 'source');
+  refresh.release();
+  await pending;
+  await command(plugin, 'set-global-mode-auto');
+  assert.equal(field('Default mode').disabled, false);
+  assert.equal(field('Default mode').value, 'source');
+  assert.equal(plugin.saved.defaultMode, 'source');
+  assert.equal(views[0].mode, 'source');
+});
+
 test('failed mode changes restore both selectors, leave views alone and never announce success', async t => {
   const { plugin, views } = await fixture({ defaultMode: 'source', globalMode: 'auto' });
   const tab = plugin.settingTab;
@@ -1134,6 +1172,53 @@ test('failed rule changes restore the saved list, mode, lock and text before ano
   assert.deepEqual(plugin.saved.rules, [{ attribute: 'status', value: 'done', mode: 'preview', locked: true }]);
 });
 
+test('folder moves follow in-flight and queued path edits without losing the lock', async () => {
+  const { plugin, view, vault } = await archiveFixture();
+  const tab = plugin.settingTab;
+  tab.display();
+  const path = settingRows(tab).find(row => row.cls === 'dynamic-lock-rule').controls[0];
+  const write = deferred();
+  const save = plugin.saveData.bind(plugin);
+  plugin.saveData = async data => { await write.promise; await save(data); };
+  const first = path.change('Archive');
+  await setImmediate();
+  const second = path.change('Archive/');
+  for (const [from, to] of [['Archive', 'Moved'], ['Moved', 'Books/Old']]) {
+    view.file.path = to + '/a.md';
+    vault.trigger('rename', new TFolder(to), from);
+    await setImmediate();
+    assert.equal(path.inputEl.value, to + '/');
+    assert.equal(view.mode, 'preview');
+  }
+  write.release();
+  await Promise.all([first, second]);
+  await setImmediate();
+  assert.equal(plugin.settings.folderRules[0].path, 'Books/Old/');
+  assert.equal(plugin.saved.folderRules[0].path, path.inputEl.value);
+  await view.setState({ mode: 'source' });
+  assert.equal(view.mode, 'preview');
+  assert.equal(view.leaf.tabHeaderEl.icon.tooltip, 'Locked by the Books/Old/ folder rule.');
+});
+
+test('a move also updates a newly selected folder while its first save is pending', async () => {
+  const { plugin, vault } = await archiveFixture();
+  plugin.settingTab.display();
+  const path = settingRows(plugin.settingTab).find(row => row.cls === 'dynamic-lock-rule').controls[0];
+  const write = deferred();
+  const save = plugin.saveData.bind(plugin);
+  plugin.saveData = async data => { await write.promise; await save(data); };
+  path.inputEl.value = 'Notes/Work/';
+  const pending = path.change(path.inputEl.value);
+  await setImmediate();
+  vault.trigger('rename', new TFolder('Files'), 'Notes');
+  write.release();
+  await pending;
+  await setImmediate();
+  assert.equal(plugin.settings.folderRules[0].path, 'Files/Work/');
+  assert.equal(plugin.saved.folderRules[0].path, 'Files/Work/');
+  assert.equal(path.inputEl.value, 'Files/Work/');
+});
+
 test('an open settings tab tracks renamed parent folders without replacing unrelated inputs', async () => {
   const { plugin, vault } = await archiveFixture();
   const tab = plugin.settingTab;
@@ -1172,6 +1257,70 @@ test('rename failures keep the moved folder locked, warn and persist the path on
   plugin.saveData = save;
   await command(plugin, 'set-global-mode-auto');
   assert.equal(plugin.saved.folderRules[0].path, 'Moved/');
+});
+
+test('a fresh plugin bundle waits for the previous vault writes before loading settings', async () => {
+  const { plugin } = await archiveFixture();
+  const write = deferred();
+  const calls = [];
+  let disk = structuredClone(plugin.saved);
+  plugin.saveData = async data => {
+    await write.promise;
+    calls.push('old');
+    disk = structuredClone(data);
+  };
+  const [status, reason, icons] = reasonToggles(plugin);
+  const edits = [status.change(false), reason.change(false), icons.change(false)];
+  await setImmediate();
+  plugin.onunload();
+  for (const event of plugin.events) event.off();
+
+  const fresh = { ...context, module: { exports: {} } };
+  vm.runInNewContext(outputFiles[0].text, fresh);
+  const next = new fresh.module.exports.default();
+  next.app = plugin.app;
+  next.loadData = async () => { calls.push('read'); return structuredClone(disk); };
+  next.saveData = async data => { calls.push('new'); disk = structuredClone(data); };
+  const loading = next.onload();
+  await setImmediate();
+  assert.deepEqual(calls, []);
+  write.release();
+  await Promise.all([...edits, loading]);
+  next.settingTab.display();
+  const row = settingRows(next.settingTab).find(item => item.cls === 'dynamic-lock-rule');
+  await row.controls.find(control => control.type === 'toggle').change(false);
+  await status.change(true);
+  assert.deepEqual(calls, ['old', 'old', 'old', 'read', 'new']);
+  assert.equal(disk.folderRules[0].locked, false);
+  assert.equal(disk.showStatusReason, false);
+  assert.equal(disk.showTabReason, false);
+  assert.equal(disk.showTabIcon, false);
+  assert.deepEqual(disk, structuredClone(next.settings));
+});
+
+test('a failed write at unload only delays the same vault and leaves its last saved mode intact', async t => {
+  const { plugin } = await fixture({ globalMode: 'auto' });
+  t.mock.method(context.console, 'error', () => {});
+  const write = deferred();
+  plugin.saveData = async () => { await write.promise; throw new Error('Disk full'); };
+  const start = notices.length;
+  const pending = plugin.setGlobalMode('force-reading');
+  await setImmediate();
+  plugin.onunload();
+  for (const event of plugin.events) event.off();
+  const next = new DynamicLockPlugin();
+  next.app = plugin.app;
+  next.saved = plugin.saved;
+  const loading = next.onload();
+  const other = await fixture({ globalMode: 'force-editing' });
+  assert.equal(other.plugin.settings.globalMode, 'force-editing');
+  assert.equal(next.settingTab, undefined);
+  write.release();
+  await Promise.all([pending, loading]);
+  assert.equal(next.settings.globalMode, 'auto');
+  assert.equal(notices.length, start);
+  await next.setGlobalMode('force-editing', false);
+  assert.equal(next.saved.globalMode, 'force-editing');
 });
 
 test('repeated mode requests only announce the final successful choice after a failed write', async t => {
