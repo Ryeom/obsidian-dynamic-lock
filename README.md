@@ -58,14 +58,15 @@ Unless the winning rule has **Read-only** enabled, your manual Reading/Editing c
 
 Opening another file in the tab, reopening a note, or reloading the plugin applies the configured modes again. Changing a rule, changing the default mode, or selecting a global mode also reapplies the configuration to all open Markdown notes.
 
-The status bar shows the **global mode**. A closed lock appears on the tab only when a rule blocks editing.
+The status bar shows the **global mode**. A crossed-out pencil appears on the tab only when a rule blocks editing.
 
 ### See why a rule applies
 
-Both desktop tooltips are on by default. You can turn either one off in **Settings → Dynamic Lock → Rule explanations** without changing the note’s mode.
+All three options in **Settings → Dynamic Lock → Rule explanations** are on by default. Changing them leaves the note’s mode and rules intact.
 
 - **Show rule in the status bar** explains which property, folder, or age rule set the active note’s mode. If you switched manually or no such rule applies, only the click hint appears.
-- **Show lock reason on tabs** explains why editing is blocked when you hover over a tab’s lock. Turning it off keeps the lock icon and the notice when you try to edit.
+- **Show editing status on tabs** controls the crossed-out pencil on read-only tabs.
+  - **Show lock reason on tabs** shows the matching rule when you hover over the pencil. Hiding tab icons disables this tooltip and remembers your preference for when you turn the icons back on.
 
 ## Installation
 

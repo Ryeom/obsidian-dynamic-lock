@@ -37,8 +37,10 @@
   "reasons.heading": "Rule explanations",
   "showStatusReason.name": "Show rule in the status bar",
   "showStatusReason.description": "Hover over the global mode to see why the active note opened in its current mode.",
+  "showTabIcon.name": "Show editing status on tabs",
+  "showTabIcon.description": "Show a crossed-out pencil on read-only tabs.",
   "showTabReason.name": "Show lock reason on tabs",
-  "showTabReason.description": "Hover over a tab’s lock icon to see which rule blocks editing.",
+  "showTabReason.description": "Hover over the crossed-out pencil to see which rule blocks editing.",
   "tooltip.lockedProperty": "Locked by the {{attribute}} = {{value}} rule.",
   "tooltip.lockedFolder": "Locked by the {{path}} folder rule.",
   "tooltip.property": "The {{attribute}} = {{value}} rule opened this note in {{mode}} mode.",
@@ -52,8 +54,5 @@
   "tooltip.force-editing": "Click to set global mode to Auto.",
   "rule.locked.label": "Read-only",
   "rule.locked.name": "Read-only",
-  "rule.locked.description": "Block the switch to Editing and show a notice. Turn this off to edit the note.",
-  "notice.readOnly": "This file cannot be edited.",
-  "notice.readOnly.property": "This file is locked by the following rule.\n{{attribute}} = {{value}}",
-  "notice.readOnly.folder": "This file is locked by the following rule.\n{{path}}"
+  "rule.locked.description": "Block the switch to Editing and show a notice. Turn this off to edit the note."
 }

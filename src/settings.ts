@@ -74,7 +74,7 @@ export class DynamicLockSettingTab extends PluginSettingTab {
 				}));
 
 		new Setting(containerEl).setName(t('reasons.heading')).setHeading();
-		for (const key of ['showStatusReason', 'showTabReason'] as const) {
+		const displayToggle = (key: 'showStatusReason' | 'showTabIcon' | 'showTabReason') =>
 			new Setting(containerEl)
 				.setName(t(`${key}.name`))
 				.setDesc(t(`${key}.description`))
@@ -82,9 +82,14 @@ export class DynamicLockSettingTab extends PluginSettingTab {
 					.setValue(this.plugin.settings[key])
 					.onChange(async enabled => {
 						this.plugin.settings[key] = enabled;
+						if (key === 'showTabIcon') tabReason.setDisabled(!enabled);
 						await this.plugin.saveSettings(false);
 					}));
-		}
+		displayToggle('showStatusReason');
+		displayToggle('showTabIcon');
+		const tabReason = displayToggle('showTabReason')
+			.setClass('dynamic-lock-tab-reason-setting')
+			.setDisabled(!this.plugin.settings.showTabIcon);
 
 		new Setting(containerEl)
 			.setName(t('timeLock.heading'))

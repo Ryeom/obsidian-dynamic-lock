@@ -2,7 +2,7 @@ import { App, MarkdownView, Notice, setIcon, setTooltip, TFile } from 'obsidian'
 import { DynamicLockSettings, ViewMode } from './types';
 import { ResolvedRule, resolveViewRule } from './lockResolver';
 import { updateTabLock } from './tabLock';
-import { statusTooltip } from './statusTooltip';
+import { describeRule, statusTooltip } from './statusTooltip';
 import { createTranslator } from './i18n';
 
 export interface ViewControllerDeps {
@@ -60,7 +60,7 @@ export class ViewController {
 			removeGuard();
 			this.removeGuards.delete(view);
 			this.lastLocation.delete(view);
-			updateTabLock(view, null, false);
+			updateTabLock(view, null, this.getSettings());
 		}
 	}
 
@@ -80,14 +80,7 @@ export class ViewController {
 			}
 			const rule = resolveViewRule(this.app, file, this.getSettings());
 			if (rule?.locked) {
-				const t = createTranslator();
-				const reason = rule.reason;
-				const message = reason?.type === 'property'
-					? t('notice.readOnly.property', { attribute: reason.attribute, value: reason.value })
-					: reason?.type === 'folder'
-						? t('notice.readOnly.folder', { path: reason.path })
-						: t('notice.readOnly');
-				new Notice(message);
+				new Notice(describeRule(rule));
 				return Promise.resolve();
 			}
 			return original.call(view, state, result);
@@ -153,7 +146,7 @@ export class ViewController {
 		}
 		if (this.removeGuards.has(view) && view.file === file) {
 			this.lastModePerView.set(view, view.getMode());
-			updateTabLock(view, rule, settings.showTabReason);
+			updateTabLock(view, rule, settings);
 			if (this.app.workspace.getActiveViewOfType(MarkdownView) === view) {
 				this.updateTooltip(this.manualModeViews.has(view) ? null : rule);
 			}

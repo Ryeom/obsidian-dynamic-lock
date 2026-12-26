@@ -93,6 +93,10 @@ class Setting {
   setDesc(desc) { this.desc = desc; return this; }
   setHeading() { return this; }
   setClass() { return this; }
+  setDisabled(disabled) {
+    for (const control of this.controls) control.disabled = disabled;
+    return this;
+  }
   then(callback) { callback(this); return this; }
   addControl(type, callback) {
     const control = {
@@ -122,7 +126,7 @@ const notices = [];
 const context = {
   module: { exports: {} }, console: { debug() {}, error: console.error },
   require: () => ({
-    Plugin, MarkdownView, Notice: class { constructor(message) { notices.push(message); } }, setIcon() {},
+    Plugin, MarkdownView, Notice: class { constructor(message) { notices.push(message); } }, setIcon(el, name) { el.renderedIcon = name; },
     setTooltip(el, text) { el.tooltip = text; },
     getLanguage: () => appLanguage,
     PluginSettingTab: class { constructor() { this.containerEl = element(); } },
@@ -210,7 +214,7 @@ test('explicit file lock blocks manual editing and explains the matching rule', 
   await plugin.saveSettings();
   await views[0].setState({ mode: 'source' });
   assert.equal(views[0].mode, 'preview');
-  assert.equal(notices.at(-1), 'This file is locked by the following rule.\nstatus = done');
+  assert.equal(notices.at(-1), 'Locked by the status = done rule.');
 });
 
 test('manual mode on unmatched files survives tab switches; navigation applies defaults', async () => {
@@ -630,8 +634,60 @@ function reasonToggles(plugin) {
   const tab = plugin.settingTab;
   tab.display();
   const findToggle = name => tab.containerEl.children.find(row => row.name === name).controls[0];
-  return [findToggle('Show rule in the status bar'), findToggle('Show lock reason on tabs')];
+  return [findToggle('Show rule in the status bar'), findToggle('Show lock reason on tabs'),
+    findToggle('Show editing status on tabs')];
 }
+
+test('hiding tab icons preserves read-only rules across tabs and manual modes on other notes', async () => {
+  const { plugin, view, views, workspace } = await archiveFixture();
+  const other = new MarkdownView(view.file, workspace);
+  views.push(other);
+  workspace.trigger('layout-change');
+  await setImmediate();
+  const editable = views[1];
+  await editable.setState({ mode: 'preview' });
+  await setImmediate();
+  const [, reason, icons] = reasonToggles(plugin);
+  assert.equal(icons.value, true);
+  assert.equal(reason.disabled, false);
+  const statusBefore = plugin.statusBarItem.tooltip;
+  await icons.change(false);
+  assert.equal(plugin.saved.showTabIcon, false);
+  assert.equal(plugin.saved.showTabReason, true);
+  assert.equal(reason.disabled, true);
+  assert.equal(plugin.statusBarItem.tooltip, statusBefore);
+  for (const tab of [view, other]) {
+    assert.equal(tab.leaf.tabHeaderEl.icon, undefined);
+    await tab.setState({ mode: 'source' });
+    assert.equal(tab.mode, 'preview');
+    assert.equal(notices.at(-1), 'Locked by the Archive/ folder rule.');
+  }
+  assert.equal(editable.mode, 'preview');
+  await icons.change(true);
+  assert.equal(reason.disabled, false);
+  for (const tab of [view, other]) {
+    assert.equal(tab.leaf.tabHeaderEl.icon.renderedIcon, 'pencil-off');
+    assert.equal(tab.leaf.tabHeaderEl.icon.tooltip, 'Locked by the Archive/ folder rule.');
+    assert.equal(tab.mode, 'preview');
+  }
+  assert.equal(editable.mode, 'preview');
+});
+
+test('reopening settings preserves the disabled tooltip preference and restores it with the icon', async () => {
+  for (const enabled of [true, false]) {
+    const { plugin } = await fixture({ showTabReason: enabled });
+    const [, , icons] = reasonToggles(plugin);
+    await icons.change(false);
+    const { plugin: restored } = await fixture(plugin.saved);
+    const [, reason, restoredIcons] = reasonToggles(restored);
+    assert.equal(restoredIcons.value, false);
+    assert.equal(reason.disabled, true);
+    assert.equal(reason.value, enabled);
+    await restoredIcons.change(true);
+    assert.equal(reason.disabled, false);
+    assert.equal(restored.saved.showTabReason, enabled);
+  }
+});
 
 test('both explanations default on, persist independently and never disable the lock', async () => {
   const { plugin, view } = await archiveFixture();
@@ -650,7 +706,8 @@ test('both explanations default on, persist independently and never disable the 
     assert.equal(plugin.saved.showStatusReason, showStatus);
     assert.equal(plugin.saved.showTabReason, showTab);
     assert.equal(status.tooltip, showStatus ? reason + '\n\n' + autoHint : autoHint);
-    assert.equal(header.icon?.tooltip, showTab ? reason : undefined);
+    assert.equal(header.icon.renderedIcon, 'pencil-off');
+    assert.equal(header.icon.tooltip, showTab ? reason : undefined);
     assert.ok(header.classes.has('dynamic-lock-locked'));
     await view.setState({ mode: 'source' });
     assert.equal(view.mode, 'preview');
