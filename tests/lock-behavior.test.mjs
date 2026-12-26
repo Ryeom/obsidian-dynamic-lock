@@ -25,8 +25,16 @@ function element() {
     removeClass: (...names) => names.forEach(name => classes.delete(name)),
     empty() { this.children = []; this.scrollTop = 0; },
     createSpan() { const child = element(); this.children.push(child); return child; },
+    createDiv() { const child = element(); this.children.push(child); return child; },
+    appendChild(node) { this.children.push(node); },
+    querySelectorAll() { return []; },
+    setAttribute(name, value) { this[name] = value; },
     setText(text) { this.text = text; }, setCssProps() {},
   };
+}
+
+function settingRows(tab) {
+  return tab.containerEl.children.flatMap(item => item.role === 'group' ? item.children : [item]);
 }
 
 function tabHeader() {
@@ -91,8 +99,8 @@ class Setting {
   constructor(container) { container.children.push(this); this.controls = []; this.controlEl = element(); }
   setName(name) { this.name = name; return this; }
   setDesc(desc) { this.desc = desc; return this; }
-  setHeading() { return this; }
-  setClass() { return this; }
+  setHeading() { this.heading = true; return this; }
+  setClass(name) { this.cls = name; return this; }
   setDisabled(disabled) {
     for (const control of this.controls) control.disabled = disabled;
     return this;
@@ -100,10 +108,10 @@ class Setting {
   then(callback) { callback(this); return this; }
   addControl(type, callback) {
     const control = {
-      type, inputEl: {},
+      type, inputEl: element(), selectEl: element(), options: {},
       setValue(value) { this.value = this.inputEl.value = value; return this; },
-      setPlaceholder() { return this; }, addOption() { return this; },
-      setButtonText() { return this; }, setCta() { return this; },
+      setPlaceholder() { return this; }, addOption(key, value) { this.options[key] = value; return this; },
+      setButtonText(label) { this.label = label; return this; }, setCta() { return this; },
       setIcon() { return this; }, setTooltip() { return this; },
       onClick(callback) { this.click = callback; return this; },
       onChange(callback) { this.change = callback; return this; },
@@ -301,19 +309,19 @@ test('Korean app language translates commands, status, and notices while preserv
   try {
     const { plugin } = await fixture();
     assert.deepEqual(Array.from(plugin.commands, c => [c.id, c.name]), [
-      ['cycle-global-mode', '전역 모드 전환'],
-      ['set-global-mode-auto', '전역 모드를 자동으로 설정'],
-      ['set-global-mode-reading', '전역 잠금 설정 (읽기)'],
-      ['set-global-mode-editing', '전역 모드를 편집으로 설정'],
+      ['cycle-global-mode', '전체 노트 열기 방식 전환'],
+      ['set-global-mode-auto', '전체 노트 열기 방식을 자동으로 설정'],
+      ['set-global-mode-reading', '모든 노트를 항상 읽기로 열기'],
+      ['set-global-mode-editing', '일치하는 규칙이 없으면 편집으로 열기'],
     ]);
     for (const [id, status, notice] of [
-      ['set-global-mode-reading', '잠금', '읽기'],
-      ['set-global-mode-editing', '편집', '편집'],
-      ['set-global-mode-auto', '자동', '자동'],
+      ['set-global-mode-reading', '항상 읽기', '모든 노트를 읽기로 열어요. 읽기 전용이 아니면 편집할 수 있어요.'],
+      ['set-global-mode-editing', '기본 편집', '‘기본 편집’으로 전환했어요. 일치하는 규칙이 없으면 편집으로 열어요.'],
+      ['set-global-mode-auto', '자동', '‘자동’으로 전환했어요. 규칙과 기본 설정에 따라 노트를 열어요.'],
     ]) {
       await command(plugin, id);
       assert.equal(plugin.statusBarItem.children.at(-1).text.trim(), status);
-      assert.equal(notices.at(-1), `Dynamic Lock: ${notice} 모드로 전환했어요.`);
+      assert.equal(notices.at(-1), notice);
     }
   } finally {
     appLanguage = 'en';
@@ -474,15 +482,13 @@ for (const kind of ['rules', 'folderRules']) {
     const { plugin } = await fixture({ [kind]: [rule] });
     const tab = plugin.settingTab;
     tab.display();
-    const ruleRow = () => tab.containerEl.children.find(row => row.controls.some(control => control.type === 'extra'));
+    const ruleRow = () => settingRows(tab).find(row => row.controls.some(control => control.type === 'extra'));
     const toggles = () => ruleRow().controls.filter(control => control.type === 'toggle');
     assert.equal(toggles().length, 1);
     assert.equal(toggles()[0].value, false);
     await toggles()[0].change(true);
     assert.equal(plugin.saved[kind][0].locked, true);
-    const modeDropdown = () => tab.containerEl.children
-      .find(row => row.controls.some(control => control.type === 'extra'))
-      .controls.find(control => control.type === 'dropdown');
+    const modeDropdown = () => ruleRow().controls.find(control => control.type === 'dropdown');
     tab.containerEl.scrollTop = 480;
     await modeDropdown().change('source');
     assert.equal(tab.containerEl.scrollTop, 480);
@@ -495,8 +501,9 @@ for (const kind of ['rules', 'folderRules']) {
   });
 }
 
-async function archiveFixture() {
+async function archiveFixture(settings = {}) {
   const fixtureData = await fixture({
+    ...settings,
     defaultMode: 'source',
     folderRules: [
       { path: 'Archive/', mode: 'preview', locked: true },
@@ -612,7 +619,7 @@ test('days input commits only whole positive days and restores the last saved va
   const { plugin } = await fixture({ timeLockEnabled: true });
   const tab = plugin.settingTab;
   tab.display();
-  const field = tab.containerEl.children.flatMap(row => row.controls).find(c => c.type === 'text');
+  const field = settingRows(tab).flatMap(row => row.controls).find(c => c.type === 'text');
   async function enter(value) {
     field.inputEl.value = value;
     await field.change?.(value);
@@ -633,7 +640,7 @@ const autoHint = 'Click to set global mode to Locked.';
 function reasonToggles(plugin) {
   const tab = plugin.settingTab;
   tab.display();
-  const findToggle = name => tab.containerEl.children.find(row => row.name === name).controls[0];
+  const findToggle = name => settingRows(tab).find(row => row.name === name).controls[0];
   return [findToggle('Show rule in the status bar'), findToggle('Show lock reason on tabs'),
     findToggle('Show editing status on tabs')];
 }
@@ -765,7 +772,9 @@ test('Korean reasons show the winning lock rule even under global reading', asyn
     const header = view.leaf.tabHeaderEl;
     const reason = '‘status = done’ 규칙으로 잠겨 있어요.';
     assert.equal(header.icon.tooltip, reason);
-    assert.equal(plugin.statusBarItem.tooltip, reason + '\n\n클릭하면 전역 모드가 편집으로 바뀌어요.');
+    await view.setState({ mode: 'source' });
+    assert.equal(notices.at(-1), reason);
+    assert.equal(plugin.statusBarItem.tooltip, reason + '\n\n클릭하면 전체 노트 열기 방식이 ‘기본 편집’으로 바뀌어요.');
     caches.delete(view.file.path);
     metadataCache.trigger('changed', view.file);
     await setImmediate();
@@ -847,4 +856,130 @@ test('template tokens in property values and paths stay literal in both tooltips
   await view.setState({ file: 'Archive/{{mode}}/Example.md', mode: 'preview' });
   await setImmediate();
   check('Locked by the Archive/{{mode}}/ folder rule.');
+});
+
+test('settings put rules first, explain priority, and leave an empty vault unchanged', async () => {
+  appLanguage = 'ko';
+  try {
+    const { plugin } = await fixture();
+    const before = structuredClone(plugin.saved);
+    plugin.settingTab.display();
+    const rows = settingRows(plugin.settingTab);
+    assert.deepEqual(rows.filter(row => row.heading).map(row => row.name), ['내 규칙', '고급 설정', '표시 설정']);
+    assert.match(rows[0].desc, /속성 → 폴더 → 기간/);
+    assert.match(rows[0].desc, /읽기 전용/);
+    assert.deepEqual(rows.slice(1, 4).map(row => row.name), ['속성별 규칙', '폴더별 규칙', '오래된 노트를 읽기로 열기']);
+    assert.equal(rows.some(row => row.cls === 'dynamic-lock-rule'), false);
+    assert.equal(plugin.settings.rules.length + plugin.settings.folderRules.length, 0);
+    assert.deepEqual(plugin.saved, before);
+    const mode = rows.find(row => row.name === '전체 노트 열기 방식');
+    assert.deepEqual(Object.values(mode.controls[0].options), ['자동', '항상 읽기', '기본 편집']);
+  } finally {
+    appLanguage = 'en';
+  }
+});
+
+test('settings apply the global mode to open panes and track commands without replacing the Auto preference', async () => {
+  const { plugin, views } = await fixture({ defaultMode: 'source' });
+  const tab = plugin.settingTab;
+  tab.display();
+  const find = name => settingRows(tab).find(row => row.name === name);
+  const mode = find('Global mode');
+  const fallback = find('Default mode');
+  const [dropdown] = mode.controls;
+  const [preference] = fallback.controls;
+  assert.equal(preference.disabled, false);
+  await dropdown.change('force-reading');
+  assert.equal(plugin.saved.globalMode, 'force-reading');
+  assert.deepEqual(views.map(view => view.mode), ['preview', 'preview']);
+  assert.equal(plugin.statusBarItem.children.at(-1).text.trim(), 'Locked');
+  assert.equal(preference.disabled, true);
+  assert.match(fallback.desc, /only in Auto/);
+  await preference.change('preview');
+  assert.equal(plugin.settings.defaultMode, 'source');
+
+  await command(plugin, 'set-global-mode-editing');
+  assert.equal(dropdown.value, 'force-editing');
+  assert.equal(preference.disabled, true);
+  assert.match(mode.desc, /unmatched notes in Editing/);
+  await command(plugin, 'set-global-mode-auto');
+  assert.equal(dropdown.value, 'auto');
+  assert.equal(preference.disabled, false);
+  assert.equal(preference.value, 'source');
+  assert.equal(plugin.saved.defaultMode, 'source');
+  await preference.change('preview');
+  assert.equal(plugin.saved.defaultMode, 'preview');
+  assert.deepEqual(views.map(view => view.mode), ['preview', 'preview']);
+});
+
+test('property and folder controls save conditions, clear read-only in Editing and delete only the selected rule', async () => {
+  const { plugin } = await fixture({ rules: [{ attribute: 'status', value: 'done', mode: 'preview', keepReading: true }] });
+  const tab = plugin.settingTab;
+  tab.display();
+  const add = name => settingRows(tab).find(row => row.name === name).controls[0].click();
+  const controls = index => settingRows(tab).filter(row => row.cls === 'dynamic-lock-rule')[index].controls;
+  const control = (index, type) => controls(index).find(item => item.type === type);
+  assert.equal(control(0, 'toggle').value, true);
+  await control(0, 'dropdown').change('source');
+  assert.equal(control(0, 'toggle'), undefined);
+  await control(0, 'dropdown').change('preview');
+  assert.equal(control(0, 'toggle').value, false);
+  assert.equal(plugin.saved.rules[0].keepReading, false);
+
+  await add('Property rules');
+  await controls(1)[0].change('type');
+  await controls(1)[1].change('hub');
+  await control(1, 'toggle').change(true);
+  assert.deepEqual(plugin.saved.rules[1], { attribute: 'type', value: 'hub', mode: 'preview', locked: true });
+  await add('Folder rules');
+  await controls(2)[0].change('Archive/');
+  await control(2, 'toggle').change(true);
+  await control(2, 'dropdown').change('source');
+  assert.equal(plugin.saved.folderRules[0].locked, false);
+  assert.equal(plugin.saved.folderRules[0].path, 'Archive/');
+  await control(1, 'extra').click();
+  assert.deepEqual(plugin.saved.rules.map(rule => rule.attribute), ['status']);
+  await control(1, 'extra').click();
+  assert.deepEqual(plugin.saved.folderRules, []);
+  assert.equal(plugin.saved.rules.length, 1);
+});
+
+test('each group starts with its parent and keeps the header when its list becomes empty', async () => {
+  const { plugin } = await fixture({
+    rules: [{ attribute: 'status', value: 'done', mode: 'preview' }],
+    folderRules: [{ path: 'Archive/', mode: 'preview' }, { path: 'Drafts/', mode: 'source' }],
+    timeLockEnabled: true,
+  });
+  const tab = plugin.settingTab;
+  tab.display();
+  const groups = () => {
+    const items = tab.containerEl.children;
+    const result = {};
+    for (const group of items) {
+      if (group.role !== 'group') continue;
+      const parent = group.children[0].name;
+      assert.equal(group['aria-label'], parent);
+      assert.ok(!result[parent]);
+      result[parent] = group.children.slice(1);
+    }
+    return result;
+  };
+  const initial = groups();
+  assert.deepEqual(Object.keys(initial), [
+    'Property rules', 'Folder rules', 'Open older notes in Reading', 'Global mode', 'Show editing status on tabs',
+  ]);
+  assert.equal(initial['Property rules'].length, 1);
+  assert.deepEqual(initial['Folder rules'].map(row => row.controls[0].value), ['Archive/', 'Drafts/']);
+  assert.deepEqual(initial['Open older notes in Reading'].map(row => row.name), ['Measure from', 'Age in days']);
+  assert.equal(initial['Global mode'][0].name, 'Default mode');
+  assert.equal(initial['Show editing status on tabs'][0].name, 'Show lock reason on tabs');
+  await initial['Property rules'][0].controls.at(-1).click();
+  assert.deepEqual(groups()['Property rules'], []);
+  const header = settingRows(tab).find(row => row.name === 'Property rules');
+  await header.controls[0].click();
+  assert.equal(groups()['Property rules'].length, 1);
+  await groups()['Folder rules'][1].controls.at(-1).click();
+  assert.equal(groups()['Folder rules'].length, 1);
+  await settingRows(tab).find(row => row.name === 'Open older notes in Reading').controls[0].change(false);
+  assert.deepEqual(groups()['Open older notes in Reading'], []);
 });

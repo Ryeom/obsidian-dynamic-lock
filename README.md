@@ -16,7 +16,7 @@ By default, you can switch any of these notes to Editing when you need to make a
 
 ## Quick start
 
-1. Open **Settings → Dynamic Lock** and find **Folder rules**.
+1. Open **Settings → Dynamic Lock → My rules → Folder rules**.
 2. Select **Add folder rule**, choose your reference folder, and set its mode to **Reading**.
 3. Leave the global mode on **Auto**, then open a note in that folder.
 4. Switch it to Editing using Obsidian's normal mode toggle whenever you need to write. Switching tabs preserves your choice.
@@ -27,7 +27,7 @@ By default, there are no rules, and **Default mode** is **Keep current**. Add a 
 
 Folder and property rules can select either Reading or Editing mode. Age rules select Reading mode after the configured number of days, using the file's creation or last modified date.
 
-Select the status bar item to cycle through the global modes, or use the command palette:
+Choose **Settings → Dynamic Lock → Advanced settings → Global mode**. You can also cycle through modes from the status bar or use the command palette. **Default mode** only applies in **Auto**. Switching modes preserves your choice.
 
 | Status bar label | Behavior when opening a note |
 | :--- | :--- |
@@ -38,9 +38,9 @@ Select the status bar item to cycle through the global modes, or use the command
 When several rules apply, the first match in this order decides the mode:
 
 1. Global **Locked** mode → Reading.
-2. **Frontmatter rules** → the first matching property rule in the settings list.
+2. **Property rules** → the first matching property rule in the settings list.
 3. **Folder rules** → the most specific matching folder, including its subfolders.
-4. **Time-based lock** → Reading if the note is older than the configured period.
+4. **Open older notes in Reading** → Reading if the note is older than the configured period.
 5. Global **Editing** mode → Editing.
 6. **Default mode** → Keep current, Reading, or Editing.
 
@@ -62,7 +62,7 @@ The status bar shows the **global mode**. A crossed-out pencil appears on the ta
 
 ### See why a rule applies
 
-All three options in **Settings → Dynamic Lock → Rule explanations** are on by default. Changing them leaves the note’s mode and rules intact.
+All three options in **Settings → Dynamic Lock → Display settings** are on by default. Changing them leaves the note’s mode and rules intact.
 
 - **Show rule in the status bar** explains which property, folder, or age rule set the active note’s mode. If you switched manually or no such rule applies, only the click hint appears.
 - **Show editing status on tabs** controls the crossed-out pencil on read-only tabs.

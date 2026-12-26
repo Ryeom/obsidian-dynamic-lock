@@ -16,34 +16,42 @@
     margin-right: 4px;
 }
 
-.setting-item.dynamic-lock-tab-reason-setting {
-    margin-inline-start: var(--size-4-4);
+.dynamic-lock-setting-group,
+.setting-item.dynamic-lock-single {
+    margin-block: 0 var(--size-4-3);
+    padding-inline: var(--size-4-4);
+    border: 0;
+    border-radius: var(--radius-l);
+    background: var(--background-secondary);
+    box-shadow: none;
 }
 
-.dynamic-lock-keep-reading-label {
-    white-space: nowrap;
-    font-size: var(--font-ui-small);
-    color: var(--text-muted);
+.dynamic-lock-setting-group > .setting-item {
+    margin: 0;
+    padding: var(--size-4-4) 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
 }
 
-.dynamic-lock-rule .setting-item-info {
-    display: none;
+.dynamic-lock-setting-group > .setting-item + .setting-item {
+    padding-block: var(--size-4-3);
+    border-top: 1px solid var(--background-modifier-border);
 }
 
-.dynamic-lock-rule .setting-item-control {
-    flex: 1;
-    min-width: 0;
-    gap: 8px;
+.dynamic-lock-setting-group > .setting-item + .setting-item:not(.dynamic-lock-rule) {
+    padding-inline-start: var(--size-4-3);
 }
 
-.dynamic-lock-rule .setting-item-control > input[type="text"] {
-    flex: 1 1 0;
-    width: 0;
-    min-width: 0;
+.dynamic-lock-setting-group > .setting-item:not(.dynamic-lock-rule) input[type="text"] {
+    width: 7em;
 }
 
-.dynamic-lock-rule .setting-item-control > :not(input[type="text"]) {
-    flex-shrink: 0;
+.dynamic-lock-rules-title .setting-item-description {
+    white-space: pre-line;
+    font-weight: var(--font-normal);
+    line-height: var(--line-height-normal);
 }
 
 .dynamic-lock-rule-heading .setting-item-info {
@@ -51,5 +59,69 @@
 }
 
 .dynamic-lock-rule-heading .setting-item-control {
-    margin-left: 20px;
+    flex: 0 0 auto;
+}
+
+.dynamic-lock-rule-heading button {
+    white-space: normal;
+    height: auto;
+    min-height: var(--input-height);
+    padding-block: var(--size-4-1);
+}
+
+.dynamic-lock-rule .setting-item-info {
+    display: none;
+}
+
+.setting-item.dynamic-lock-rule {
+    container-type: inline-size;
+}
+
+.dynamic-lock-rule .setting-item-control {
+    flex: 1;
+    min-width: 0;
+    gap: var(--size-4-2);
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.dynamic-lock-condition {
+    display: flex;
+    align-items: center;
+    flex: 1 1 0;
+    gap: var(--size-4-2);
+    min-width: 0;
+}
+
+.dynamic-lock-condition input[type="text"] {
+    flex: 1;
+    min-width: 0;
+    width: 0;
+}
+
+.dynamic-lock-equals,
+.dynamic-lock-keep-reading-label {
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+    white-space: nowrap;
+}
+
+@container (max-width: 530px) {
+    .dynamic-lock-rule .dynamic-lock-condition[data-dynamic-lock-rule="frontmatter"] {
+        flex-basis: 100%;
+    }
+
+    .dynamic-lock-rule [data-dynamic-lock-rule="frontmatter"] + select {
+        margin-inline-end: auto;
+    }
+}
+
+@container (max-width: 400px) {
+    .dynamic-lock-rule .dynamic-lock-condition {
+        flex-basis: 100%;
+    }
+
+    .dynamic-lock-rule select {
+        margin-inline-end: auto;
+    }
 }

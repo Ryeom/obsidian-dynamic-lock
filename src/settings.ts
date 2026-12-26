@@ -1,81 +1,142 @@
-import { App, Component, PluginSettingTab, Setting, ButtonComponent, AbstractInputSuggest, TFolder } from "obsidian";
-import DynamicLockPlugin from "./main";
-import { ViewMode, Rule, FolderRule } from "./types";
-import { createTranslator } from "./i18n";
-
-export class FolderSuggest extends AbstractInputSuggest<TFolder> {
-	inputEl: HTMLInputElement;
-
-	constructor(app: App, inputEl: HTMLInputElement) {
-		super(app, inputEl);
-		this.inputEl = inputEl;
-	}
-
-	getSuggestions(inputStr: string): TFolder[] {
-		const folders: TFolder[] = [];
-		const lowerCaseInputStr = inputStr.toLowerCase();
-		const visit = (folder: TFolder): void => {
-			for (const child of folder.children) {
-				if (!(child instanceof TFolder)) continue;
-				if (child.path.toLowerCase().contains(lowerCaseInputStr)) folders.push(child);
-				visit(child);
-			}
-		};
-
-		visit(this.app.vault.getRoot());
-
-		return folders;
-	}
-
-	renderSuggestion(file: TFolder, el: HTMLElement): void {
-		el.setText(file.path);
-	}
-
-	selectSuggestion(file: TFolder): void {
-		this.inputEl.value = file.path.endsWith('/') ? file.path : file.path + '/';
-		this.inputEl.trigger("input");
-		this.close();
-	}
-}
+import { App, Component, DropdownComponent, PluginSettingTab, Setting } from 'obsidian';
+import type DynamicLockPlugin from './main';
+import { createTranslator } from './i18n';
+import { createSettingGroup } from './settingGroup';
+import { renderRuleLists } from './ruleSettings';
 
 export class DynamicLockSettingTab extends PluginSettingTab {
-	plugin: DynamicLockPlugin;
 	private controls = new Component();
+	private syncOpeningMode?: () => void;
 
-	constructor(app: App, plugin: DynamicLockPlugin) {
+	constructor(app: App, private plugin: DynamicLockPlugin) {
 		super(app, plugin);
-		this.plugin = plugin;
 	}
 
 	hide(): void {
+		this.syncOpeningMode = undefined;
 		this.controls.unload();
 	}
 
 	display(): void {
-		this.controls.unload();
+		this.hide();
 		this.controls.load();
 		const { containerEl } = this;
 		const scrollTop = containerEl.scrollTop;
 		const t = createTranslator();
-
 		containerEl.empty();
 
 		new Setting(containerEl)
-			.setName(t('defaultMode.name'))
-			.setDesc(t('defaultMode.description'))
+			.setName(t('rules.heading'))
+			.setDesc(t('rules.priority'))
+			.setHeading()
+			.setClass('dynamic-lock-rules-title');
+		renderRuleLists(containerEl, this.plugin, () => this.display());
+		this.renderAgeRule();
+		this.renderAdvanced();
+		this.renderDisplay();
+
+		containerEl.scrollTop = scrollTop;
+	}
+
+	private renderAgeRule(): void {
+		const t = createTranslator();
+		const { settings } = this.plugin;
+		const ageOptions = createSettingGroup(this.containerEl, t('timeLock.enabled.name'));
+		new Setting(ageOptions)
+			.setName(t('timeLock.enabled.name'))
+			.setDesc(t('timeLock.enabled.description'))
+			.addToggle(toggle => toggle
+				.setValue(settings.timeLockEnabled)
+				.onChange(async enabled => {
+					settings.timeLockEnabled = enabled;
+					await this.plugin.saveSettings();
+					this.display();
+				}));
+
+		if (!settings.timeLockEnabled) return;
+		new Setting(ageOptions)
+			.setName(t('timeLock.metric.name'))
 			.addDropdown(dropdown => dropdown
-				.addOption('keep', t('mode.keep'))
-				.addOption('source', t('mode.editing'))
-				.addOption('preview', t('mode.reading'))
-				.setValue(this.plugin.settings.defaultMode)
-				.onChange(async (value) => {
-					this.plugin.settings.defaultMode = value as 'keep' | ViewMode;
+				.addOption('ctime', t('timeLock.metric.created'))
+				.addOption('mtime', t('timeLock.metric.modified'))
+				.setValue(settings.timeLockMetric)
+				.onChange(async value => {
+					if (value !== 'ctime' && value !== 'mtime') return;
+					settings.timeLockMetric = value;
 					await this.plugin.saveSettings();
 				}));
 
-		new Setting(containerEl).setName(t('reasons.heading')).setHeading();
-		const displayToggle = (key: 'showStatusReason' | 'showTabIcon' | 'showTabReason') =>
-			new Setting(containerEl)
+		new Setting(ageOptions)
+			.setName(t('timeLock.days.name'))
+			.setDesc(t('timeLock.days.description'))
+			.addText(text => {
+				const input = text.inputEl;
+				input.inputMode = 'numeric';
+				text.setValue(String(settings.timeLockDays));
+				// Validate the complete entry on commit, not each keystroke.
+				this.controls.registerDomEvent(input, 'change', async () => {
+					const days = Number(input.value);
+					if (/^[0-9]+$/.test(input.value) && Number.isSafeInteger(days) && days > 0) {
+						settings.timeLockDays = days;
+						await this.plugin.saveSettings();
+					}
+					text.setValue(String(settings.timeLockDays));
+				});
+			});
+	}
+
+	private renderAdvanced(): void {
+		const t = createTranslator();
+		const { settings } = this.plugin;
+		new Setting(this.containerEl).setName(t('advanced.heading')).setHeading();
+		let modeSelect: DropdownComponent;
+		const modeOptions = createSettingGroup(this.containerEl, t('globalMode.name'));
+		const global = new Setting(modeOptions)
+			.setName(t('globalMode.name'))
+			.addDropdown(dropdown => {
+				modeSelect = dropdown;
+				dropdown
+					.addOption('auto', t('status.auto'))
+					.addOption('force-reading', t('status.force-reading'))
+					.addOption('force-editing', t('status.force-editing'))
+					.onChange(async mode => {
+						if (mode !== 'auto' && mode !== 'force-reading' && mode !== 'force-editing') return;
+						settings.globalMode = mode;
+						this.syncOpeningMode?.();
+						await this.plugin.saveSettings();
+					});
+			});
+		const fallback = new Setting(modeOptions)
+			.setName(t('defaultMode.name'))
+			.addDropdown(dropdown => dropdown
+				.addOption('keep', t('mode.keep'))
+				.addOption('preview', t('mode.reading'))
+				.addOption('source', t('mode.editing'))
+				.setValue(settings.defaultMode)
+				.onChange(async mode => {
+					if (settings.globalMode !== 'auto' || (mode !== 'keep' && mode !== 'source' && mode !== 'preview')) return;
+					settings.defaultMode = mode;
+					await this.plugin.saveSettings();
+				}));
+
+		this.syncOpeningMode = () => {
+			modeSelect.setValue(settings.globalMode);
+			global.setDesc(t(`globalMode.${settings.globalMode}`));
+			fallback.setDisabled(settings.globalMode !== 'auto')
+				.setDesc(t(settings.globalMode === 'auto' ? 'defaultMode.description' : 'defaultMode.inactive'));
+		};
+		this.syncOpeningMode();
+	}
+
+	refreshOpeningMode(): void {
+		this.syncOpeningMode?.();
+	}
+
+	private renderDisplay(): void {
+		const t = createTranslator();
+		new Setting(this.containerEl).setName(t('reasons.heading')).setHeading();
+		const displayToggle = (key: 'showStatusReason' | 'showTabIcon' | 'showTabReason', parent = this.containerEl) =>
+			new Setting(parent)
 				.setName(t(`${key}.name`))
 				.setDesc(t(`${key}.description`))
 				.addToggle(toggle => toggle
@@ -85,191 +146,10 @@ export class DynamicLockSettingTab extends PluginSettingTab {
 						if (key === 'showTabIcon') tabReason.setDisabled(!enabled);
 						await this.plugin.saveSettings(false);
 					}));
-		displayToggle('showStatusReason');
-		displayToggle('showTabIcon');
-		const tabReason = displayToggle('showTabReason')
-			.setClass('dynamic-lock-tab-reason-setting')
+		displayToggle('showStatusReason').setClass('dynamic-lock-single');
+		const iconOptions = createSettingGroup(this.containerEl, t('showTabIcon.name'));
+		displayToggle('showTabIcon', iconOptions);
+		const tabReason = displayToggle('showTabReason', iconOptions)
 			.setDisabled(!this.plugin.settings.showTabIcon);
-
-		new Setting(containerEl)
-			.setName(t('timeLock.heading'))
-			.setDesc(t('timeLock.description'))
-			.setHeading();
-
-		new Setting(containerEl)
-			.setName(t('timeLock.enabled.name'))
-			.setDesc(t('timeLock.enabled.description'))
-			.addToggle(toggle => toggle
-				.setValue(this.plugin.settings.timeLockEnabled)
-				.onChange(async (value) => {
-					this.plugin.settings.timeLockEnabled = value;
-					await this.plugin.saveSettings();
-					this.display();
-				}));
-
-		if (this.plugin.settings.timeLockEnabled) {
-			new Setting(containerEl)
-				.setName(t('timeLock.days.name'))
-				.setDesc(t('timeLock.days.description'))
-				.addText(text => {
-					const input = text.inputEl;
-					input.inputMode = 'numeric';
-					text.setValue(String(this.plugin.settings.timeLockDays));
-					// Validate the complete entry on commit, not each keystroke.
-					this.controls.registerDomEvent(input, 'change', async () => {
-						const days = Number(input.value);
-						if (/^[0-9]+$/.test(input.value) && Number.isSafeInteger(days) && days > 0) {
-							this.plugin.settings.timeLockDays = days;
-							await this.plugin.saveSettings();
-						}
-						text.setValue(String(this.plugin.settings.timeLockDays));
-					});
-				});
-
-			new Setting(containerEl)
-				.setName(t('timeLock.metric.name'))
-				.setDesc(t('timeLock.metric.description'))
-				.addDropdown(dropdown => dropdown
-					.addOption('ctime', t('timeLock.metric.created'))
-					.addOption('mtime', t('timeLock.metric.modified'))
-					.setValue(this.plugin.settings.timeLockMetric)
-					.onChange(async (value) => {
-						this.plugin.settings.timeLockMetric = value as 'ctime' | 'mtime';
-						await this.plugin.saveSettings();
-					}));
-		}
-
-		new Setting(containerEl)
-			.setName(t('frontmatter.heading'))
-			.setDesc(t('frontmatter.description'))
-			.setHeading()
-			.setClass('dynamic-lock-rule-heading')
-			.addButton((btn: ButtonComponent) => {
-				btn
-					.setButtonText(t('frontmatter.add'))
-					.setCta()
-					.onClick(async () => {
-						this.plugin.settings.rules.push({
-							attribute: "",
-							value: "",
-							mode: 'preview'
-						});
-						await this.plugin.saveSettings();
-						this.display();
-					});
-			});
-
-		this.plugin.settings.rules.forEach((rule, index) => {
-			new Setting(containerEl)
-				.setClass('dynamic-lock-rule')
-				.addText(text => text
-					.setPlaceholder(t('frontmatter.attributePlaceholder'))
-					.setValue(rule.attribute)
-					.onChange(async (value) => {
-						rule.attribute = value;
-						await this.plugin.saveSettings();
-					}))
-				.addText(text => text
-					.setPlaceholder(t('frontmatter.valuePlaceholder'))
-					.setValue(rule.value)
-					.onChange(async (value) => {
-						rule.value = value;
-						await this.plugin.saveSettings();
-					}))
-				.addDropdown(dropdown => dropdown
-					.addOption('source', t('mode.editing'))
-					.addOption('preview', t('mode.reading'))
-					.setValue(rule.mode)
-					.onChange(async (value) => {
-						rule.mode = value as ViewMode;
-						if (rule.mode !== 'preview') {
-							rule.keepReading = false;
-							rule.locked = false;
-						}
-						await this.plugin.saveSettings();
-						this.display();
-					}))
-				.then(setting => this.addKeepReadingToggle(setting, rule))
-				.addExtraButton(cb => cb
-					.setIcon("cross")
-					.setTooltip(t('rule.delete'))
-					.onClick(async () => {
-						this.plugin.settings.rules.splice(index, 1);
-						await this.plugin.saveSettings();
-						this.display();
-					}));
-		});
-
-		new Setting(containerEl)
-			.setName(t('folder.heading'))
-			.setDesc(t('folder.description'))
-			.setHeading()
-			.setClass('dynamic-lock-rule-heading')
-			.addButton((btn: ButtonComponent) => {
-				btn
-					.setButtonText(t('folder.add'))
-					.setCta()
-					.onClick(async () => {
-						this.plugin.settings.folderRules.push({
-							path: "",
-							mode: 'preview'
-						});
-						await this.plugin.saveSettings();
-						this.display();
-					});
-			});
-
-		this.plugin.settings.folderRules.forEach((rule, index) => {
-			new Setting(containerEl)
-				.setClass('dynamic-lock-rule')
-				.addText(text => {
-					text
-						.setPlaceholder(t('folder.pathPlaceholder'))
-						.setValue(rule.path)
-						.onChange(async (value) => {
-							rule.path = value;
-							await this.plugin.saveSettings();
-						});
-					new FolderSuggest(this.app, text.inputEl);
-				})
-				.addDropdown(dropdown => dropdown
-					.addOption('source', t('mode.editing'))
-					.addOption('preview', t('mode.reading'))
-					.setValue(rule.mode)
-					.onChange(async (value) => {
-						rule.mode = value as ViewMode;
-						if (rule.mode !== 'preview') {
-							rule.keepReading = false;
-							rule.locked = false;
-						}
-						await this.plugin.saveSettings();
-						this.display();
-					}))
-				.then(setting => this.addKeepReadingToggle(setting, rule))
-				.addExtraButton(cb => cb
-					.setIcon("cross")
-					.setTooltip(t('rule.delete'))
-					.onClick(async () => {
-						this.plugin.settings.folderRules.splice(index, 1);
-						await this.plugin.saveSettings();
-						this.display();
-					}));
-		});
-		containerEl.scrollTop = scrollTop;
 	}
-
-	private addKeepReadingToggle(setting: Setting, rule: Rule | FolderRule): void {
-		if (rule.mode !== 'preview') return;
-		const t = createTranslator();
-		setting.controlEl.createSpan({ text: t('rule.locked.label'), cls: 'dynamic-lock-keep-reading-label' });
-		setting
-			.addToggle(toggle => toggle
-				.setTooltip(`${t('rule.locked.name')}: ${t('rule.locked.description')}`, { delay: 100 })
-				.setValue(rule.locked ?? rule.keepReading ?? false)
-				.onChange(async value => {
-					rule.locked = value;
-					await this.plugin.saveSettings();
-				}));
-	}
-
 }

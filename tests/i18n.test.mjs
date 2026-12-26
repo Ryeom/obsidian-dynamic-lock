@@ -39,13 +39,13 @@ const createTranslator = loadModule();
 
 test('follows the Obsidian language when the settings screen is rendered again', () => {
   appLanguage = 'ko';
-  assert.equal(createTranslator()('defaultMode.name'), '기본 모드');
+  assert.equal(createTranslator()('defaultMode.name'), '일치하는 규칙이 없을 때');
   appLanguage = 'en';
   assert.equal(createTranslator()('defaultMode.name'), 'Default mode');
 });
 
 test('regional codes fall back to the base language and unsupported languages to English', () => {
-  assert.equal(createTranslator('KO_kr')('mode.reading'), '읽기');
+  assert.equal(createTranslator('KO_kr')('mode.reading'), '읽기로 열기');
   assert.equal(createTranslator('unsupported')('mode.reading'), 'Reading');
   assert.equal(createTranslator('')('mode.reading'), 'Reading');
 });

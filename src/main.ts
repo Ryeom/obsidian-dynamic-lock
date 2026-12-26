@@ -13,14 +13,18 @@ export default class DynamicLockPlugin extends Plugin {
 	async onload() {
 		await this.loadSettings();
 
-		this.addSettingTab(new DynamicLockSettingTab(this.app, this));
+		const settingsTab = new DynamicLockSettingTab(this.app, this);
+		this.addSettingTab(settingsTab);
 
 		this.statusBarItem = this.addStatusBarItem();
 
 		this.viewController = new ViewController({
 			app: this.app,
 			getSettings: () => this.settings,
-			saveSettings: () => this.saveSettings(),
+			saveSettings: () => {
+				settingsTab.refreshOpeningMode();
+				return this.saveSettings();
+			},
 			statusBarItem: this.statusBarItem,
 		});
 
