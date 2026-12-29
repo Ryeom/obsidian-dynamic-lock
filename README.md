@@ -103,3 +103,26 @@ Settings, commands, status bar text, and notices follow the Obsidian app languag
 To add a language, copy `src/i18n/locales/en.json` to `<language-code>.json` in the same folder, then translate the values without changing the keys. Use lowercase Obsidian language codes, such as `ja.json` or `pt-br.json`. Run `npm run build`: all locale JSON files are discovered automatically and included in `main.js`; no import list or separate translation files are needed for installation. After installing the rebuilt plugin, reload it.
 
 Regional translations fall back to the base language and then English. Missing, empty, or non-string values also fall back. Translations only change display text; saved rule values, command IDs, mode values, and existing hotkeys stay the same. Reload the plugin after changing the Obsidian language to update command names.
+
+## Release checks
+
+Run `npm run release:check` from a clean checkout. It reads the manifest, package,
+both lockfile versions and the current entry in `versions.json` without changing them.
+Every release needs its own key, even if the minimum Obsidian version stays the same.
+
+1. Run `npm ci`, `npm run lint`, `npm test` and `npm run build`. The build also checks
+   that `main.js` and `styles.css` exist and are nonempty.
+2. To cut a release, use `npm version patch` (or another stable `x.y.z`) on a clean
+   branch. npm creates a local commit and tag. Review all four JSON files in that commit.
+3. Before upload, run `npm run build` and `npm run release:check -- --assets --tag <tag>`
+   from the tagged checkout. Use the exact tag without a leading `v`. The check also
+   reads `RELEASE_TAG` or a GitHub tag ref when no explicit tag is supplied.
+   Attach `manifest.json`, `main.js` and `styles.css` individually.
+
+The tools are vendored from [Action Cards](https://github.com/Ryeom/obsidian-action-cards)
+for offline builds. To sync from a reviewed commit, run the following in a clean
+Dynamic Lock checkout, then review the diff and rerun the checks above.
+
+```sh
+git -C "$ACTION_CARDS" archive "$COMMIT" version-bump.mjs scripts/release.mjs scripts/check-release.mjs tests/release.test.mjs | tar -x
+```
